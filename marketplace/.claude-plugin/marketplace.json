@@ -1,0 +1,33 @@
+{
+  "name": "gcat-coding-plugins",
+  "owner": {
+    "name": "G-CAT"
+  },
+  "plugins": [
+    {
+      "name": "gcat-setup",
+      "description": "Connect a coding tool to G-CAT",
+      "version": "1.0.0",
+      "source": "./plugins/gcat-setup"
+    },
+    {
+      "name": "gcat-doctor",
+      "description": "Diagnose G-CAT connection and configuration errors",
+      "version": "1.0.0",
+      "source": "./plugins/gcat-doctor"
+    },
+    {
+      "name": "gcat-models",
+      "description": "Select primary and lightweight G-CAT models",
+      "version": "1.0.0",
+      "source": "./plugins/gcat-models"
+    },
+    {
+      "name": "gcat-mcp",
+      "description": "Set up and troubleshoot MCP servers",
+      "version": "1.0.0",
+      "source": "./plugins/gcat-mcp"
+    }
+  ],
+  "description": "G-CAT coding tool setup, diagnostics, model and MCP skills"
+}

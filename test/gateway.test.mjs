@@ -1,0 +1,65 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+test('CLI validates credentials and probes the selected protocol against a local gateway', async (t) => {
+  const h = mkdtempSync(join(tmpdir(), 'helper-gateway-'))
+  const urls = []
+  const server = createServer((req, res) => {
+    urls.push(req.url)
+    res.setHeader('content-type', 'application/json')
+    if (req.headers.authorization !== 'Bearer temporary-only') {
+      res.writeHead(401)
+      res.end('{}')
+      return
+    }
+    res.end(
+      JSON.stringify(
+        req.url === '/v1/responses'
+          ? { output: [{}] }
+          : { data: [{ id: 'sample' }, { id: 'gcat-test' }] },
+      ),
+    )
+  })
+  t.after(() => {
+    server.close()
+    rmSync(h, { recursive: true, force: true })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const env = {
+    ...process.env,
+    PATH: h,
+    HOME: h,
+    USERPROFILE: h,
+    GCAT_HELPER_HOME: h,
+    GCAT_API_KEY: 'temporary-only',
+    GCAT_KEY: '',
+  }
+  const cli = async (...args) => {
+    const child = spawn(process.execPath, ['bin/gcat-helper.mjs', ...args, '--json'], { env })
+    let output = ''
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', (chunk) => {
+        output += chunk
+      })
+    const [code] = await once(child, 'close')
+    assert.ok(!output.includes('temporary-only'))
+    return { code, data: JSON.parse(output) }
+  }
+  const url = 'http://127.0.0.1:' + server.address().port
+  assert.equal((await cli('auth', '--base-url', url)).code, 0)
+  const saved = readFileSync(join(h, 'config.json'), 'utf8')
+  assert.ok(!saved.includes('temporary-only'))
+  assert.equal(JSON.parse(saved).model, 'gcat-test')
+  assert.deepEqual((await cli('models', '--search', 'gcat')).data, ['gcat-test'])
+  assert.equal((await cli('doctor', '--tool', 'codex', '--probe')).data.ok, true)
+  assert.equal(urls.at(-1), '/v1/responses')
+  env.GCAT_API_KEY = 'other'
+  assert.equal((await cli('models')).code, 1)
+  assert.equal(readFileSync(join(h, 'config.json'), 'utf8'), saved)
+})

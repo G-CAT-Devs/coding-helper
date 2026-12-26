@@ -1,0 +1,8 @@
+{
+  "name": "gcat-mcp",
+  "description": "Set up and troubleshoot MCP servers",
+  "version": "1.0.0",
+  "author": {
+    "name": "G-CAT"
+  }
+}

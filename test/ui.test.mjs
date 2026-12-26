@@ -1,0 +1,77 @@
+import React from 'react'
+import { test, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { render, cleanup } from 'ink-testing-library'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Screen, persian, splitCells } from '../dist/screen.js'
+import { bundled, changePlugin } from '../dist/plugins.js'
+import width from 'string-width'
+afterEach(cleanup)
+async function screen(view) {
+  const answers = []
+  const s = render(React.createElement(Screen, { view, done: (x) => answers.push(x) }))
+  await delay(50)
+  const send = async (input) => {
+    s.stdin.write(input)
+    await delay(35)
+  }
+  return { ...s, answers, send }
+}
+test('secret paste and editing never reveal input', async () => {
+  const s = await screen({ title: 'Key', input: 'secret' })
+  await s.send('sk-secret_value')
+  await s.send('\x7f')
+  await s.send('\r')
+  assert.deepEqual(s.answers, ['sk-secret_valu'])
+  assert.ok(!s.frames.join('').includes('secret'))
+  assert.match(s.lastFrame(), /●/)
+})
+test('keyboard filtering, selecting and returning', async () => {
+  const s = await screen({
+    title: 'Models',
+    options: [
+      ['a', 'alpha'],
+      ['b', 'beta'],
+    ],
+    search: true,
+  })
+  for (const ch of ['/', 'bet', '\r', '\r']) await s.send(ch)
+  assert.deepEqual(s.answers, ['b'])
+  assert.ok(!s.lastFrame().includes('alpha'))
+})
+test('multi-select uses space and Enter', async () => {
+  const s = await screen({
+    title: 'Tools',
+    options: [
+      ['a', 'alpha'],
+      ['b', 'beta'],
+    ],
+    multi: ['a'],
+  })
+  for (const ch of ['\x1b[B', ' ', '\r']) await s.send(ch)
+  assert.deepEqual(s.answers, ['a,b'])
+})
+test('narrow terminal clips dynamic rows without splitting wide glyphs', async () => {
+  const s = await screen({
+    title: 'Models',
+    body: ['x'.repeat(300)],
+    options: Array.from({ length: 50 }, (_, i) => [String(i), '文'.repeat(70)]),
+  })
+  Object.defineProperties(s.stdout, { columns: { value: 54 }, rows: { value: 20 } })
+  s.stdout.emit('resize')
+  await delay(60)
+  const lines = s.lastFrame().split('\n')
+  assert.ok(lines.length <= 20)
+  assert.ok(lines.every((l) => width(l) <= 54))
+  assert.ok(splitCells('文a文', 3).every((l) => width(l) <= 3))
+})
+test('Persian shaping changes script order and retains Latin digits', () => {
+  const s = persian('مدل 123')
+  assert.match(s, /123/)
+  assert.match(s, /[\uFB50-\uFEFF]/)
+})
+test('plugin catalogue contains four local skills, dry run skips CLI invocation', () => {
+  assert.equal(bundled.length, 4)
+  assert.match(changePlugin('register', 'gcat', true), /gcat-coding-plugins/)
+  assert.throws(() => changePlugin('install', 'bad & whoami', true))
+})

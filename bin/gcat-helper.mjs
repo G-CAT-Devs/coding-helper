@@ -1,3 +1,6 @@
 #!/usr/bin/env node
-import { main } from "../src/cli.mjs";
-main().catch((err) => { console.error(`✗ ${err.message}`); process.exit(1); });
+import { main } from '../dist/cli.js'
+main().catch(() => {
+  console.error('Unexpected helper error')
+  process.exitCode = 1
+})

@@ -1,54 +1,16 @@
-# Routing: how the helper reaches G-CAT
+# G-CAT routing
 
-Source of truth: `G-CAT-Devs/infra` (routing architecture, documented there)
-and the public architecture page at docs.gcat.ir (v3.1 target).
+The default plan `current` uses https://ai.gcat.ir for the panel and gateway. The alternate `api` plan uses https://api.gcat.ir and https://panel.gcat.ir. Keep the default until infrastructure confirms cutover and the protocol checks pass.
 
-## Today
+| Operation | Route |
+|---|---|
+| Catalogue | GET /v1/models |
+| Claude Code | POST /v1/messages |
+| Codex | POST /v1/responses |
+| OpenCode, Crush and Factory Droid | POST /v1/chat/completions |
 
-```
-coding tool ──HTTPS──▶ ai.gcat.ir ──▶ panel + OmniRoute engine (:20128)
-                          │
-                          ├─ /v1/chat/completions   OpenAI-compatible
-                          ├─ /v1/models             live model catalogue
-                          └─ /v1/messages           Anthropic-compatible (Claude Code)
-```
+Use `auth --plan api --dry-run` before switching. The real command validates the catalogue and refreshes configured tools. `auth --plan current` switches back. Both clear a custom URL. For a trusted private gateway use `auth --base-url https://host/v1`. The helper removes a trailing /v1 before building routes. Redirects are rejected. HTTP is allowed for localhost development.
 
-- One API key (`Authorization: Bearer $GCAT_KEY`) for Claude, GPT, Gemini,
-  DeepSeek and more — change the model name, keep your code.
-- Helper plan name: **`current`** (the default).
-  - OpenAI base: `https://ai.gcat.ir/v1`
-  - Anthropic base: `https://ai.gcat.ir`
+Catalogue success only confirms catalogue access. Run `doctor --probe --tool <id>` with a test key for each protocol. Probes use a short ping request and can incur charges. A 401 on inference after a successful listing needs a key entitlement or gateway synchronization check. A missing Responses route prevents current Codex operation.
 
-## Target (architecture v3.1)
-
-```
-coding tool ──HTTPS──▶ api.gcat.ir ──▶ OmniRoute engine (:20128)   [pure /v1/*]
-browser     ──HTTPS──▶ panel.gcat.ir ─▶ panel + shop (:3000)
-ai.gcat.ir  ──301────▶ panel.gcat.ir / api.gcat.ir (legacy clients)
-```
-
-- Helper plan name: **`api`**.
-  - OpenAI base: `https://api.gcat.ir/v1`
-  - Anthropic base: `https://api.gcat.ir`
-  - Panel: `https://panel.gcat.ir`
-
-## Cutover runbook (helper side)
-
-1. DNS + nginx for `api.gcat.ir` / `panel.gcat.ir` live (infra repo).
-2. Announce: users run one command — no reinstall, configs are rewritten
-   in place with backups:
-
-   ```bash
-   npx @g-cat/coding-helper auth --plan api
-   gcat-helper doctor   # endpoint check must go green
-   ```
-
-3. Keep the `ai.gcat.ir` alias/redirect alive for legacy clients until
-   usage drops to zero, then flip the helper default plan in a patch release.
-
-## Overrides
-
-- `--base-url https://host` on `auth` for staging/self-hosted OmniRoute.
-- `GCAT_API_KEY` env var beats the stored key and is never persisted.
-- Codex `wire_api`: defaults to `chat`; if the deployment exposes
-  `/v1/responses`, reconfigure with `--wire-api responses`.
+Never put a production key into fixtures, issue reports or screenshots.

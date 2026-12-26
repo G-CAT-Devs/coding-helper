@@ -1,1 +1,70 @@
-{"bin":{"gcat-helper":"bin/gcat-helper.mjs","gchelper":"bin/gcat-helper.mjs"},"bugs":{"url":"https://github.com/G-CAT-Devs/coding-helper/issues"},"description":"G-CAT Coding Tool Helper — load your G-CAT API key into Claude Code, Codex and OpenCode, and manage MCP servers, from one npx wizard.","engines":{"node":">=18"},"files":["bin","src","README.md","README.fa.md","LICENSE"],"homepage":"https://gcat.ir","keywords":["gcat","g-cat","claude-code","codex","opencode","mcp","coding-tools","ai-gateway"],"license":"MIT","name":"@g-cat/coding-helper","publishConfig":{"access":"public"},"repository":{"type":"git","url":"git+https://github.com/G-CAT-Devs/coding-helper.git"},"scripts":{"doctor":"node bin/gcat-helper.mjs doctor","start":"node bin/gcat-helper.mjs","test":"node --test"},"type":"module","version":"0.1.0"}
+{
+  "bin": {
+    "gcat-helper": "bin/gcat-helper.mjs",
+    "gchelper": "bin/gcat-helper.mjs"
+  },
+  "bugs": {
+    "url": "https://github.com/G-CAT-Devs/coding-helper/issues"
+  },
+  "description": "Interactive G-CAT coding tool manager for Claude Code, Codex, OpenCode, Crush and Factory Droid",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "marketplace",
+    "README.md",
+    "README.fa.md",
+    "LICENSE"
+  ],
+  "homepage": "https://gcat.ir",
+  "keywords": [
+    "gcat",
+    "g-cat",
+    "claude-code",
+    "codex",
+    "opencode",
+    "mcp",
+    "coding-tools",
+    "ai-gateway"
+  ],
+  "license": "MIT",
+  "name": "@g-cat/coding-helper",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/G-CAT-Devs/coding-helper.git"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node bin/gcat-helper.mjs",
+    "doctor": "node bin/gcat-helper.mjs doctor",
+    "test": "npm run build && node --test",
+    "prepack": "npm run build"
+  },
+  "type": "module",
+  "version": "1.0.0",
+  "dependencies": {
+    "arabic-persian-reshaper": "1.0.1",
+    "bidi-js": "1.0.3",
+    "chalk": "5.4.1",
+    "commander": "12.1.0",
+    "cross-spawn": "7.0.6",
+    "ink": "5.2.1",
+    "jsonc-parser": "3.3.1",
+    "react": "18.3.1",
+    "smol-toml": "^1.4.2",
+    "string-width": "7.2.0"
+  },
+  "devDependencies": {
+    "@types/cross-spawn": "6.0.6",
+    "@types/node": "^18.19.0",
+    "@types/react": "^18.3.0",
+    "ink-testing-library": "4.0.0",
+    "typescript": "5.8.3",
+    "prettier": "3.5.3"
+  }
+}

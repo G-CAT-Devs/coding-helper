@@ -16,5 +16,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       # Trusted publishing (OIDC) needs npm >= 11.5.1; no NPM_TOKEN secret.
       - run: npm install -g npm@latest
+      - run: npm ci
       - run: npm test
+      - run: npm pack --dry-run
       - run: npm publish --access public --provenance

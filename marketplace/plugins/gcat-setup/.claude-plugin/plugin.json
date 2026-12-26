@@ -1,0 +1,8 @@
+{
+  "name": "gcat-setup",
+  "description": "Connect a coding tool to G-CAT",
+  "version": "1.0.0",
+  "author": {
+    "name": "G-CAT"
+  }
+}

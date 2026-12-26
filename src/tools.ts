@@ -1,0 +1,429 @@
+import spawn from 'cross-spawn'
+import { join, resolve, delimiter, dirname, isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { existsSync, statSync, readFileSync, accessSync, constants } from 'node:fs'
+import {
+  base,
+  ids,
+  key,
+  envKey,
+  modelFor,
+  validModel,
+  serverName,
+  enabled,
+  type Config,
+  type Id,
+  type Server,
+} from './config.js'
+import { Transaction, at, edit, read, hash, documentValue, configPath, type Key } from './storage.js'
+
+export const labels = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  crush: 'Crush',
+  droid: 'Factory Droid',
+}
+export const packages = {
+  claude: '@anthropic-ai/claude-code',
+  codex: '@openai/codex',
+  opencode: '@opencode/cli',
+  crush: '@charmland/crush',
+  droid: '@factory/cli',
+}
+export const credentials = {
+  claude: 'ANTHROPIC_AUTH_TOKEN',
+  codex: 'GCAT_API_KEY',
+  opencode: 'GCAT_API_KEY',
+  crush: 'GCAT_API_KEY',
+  droid: 'GCAT_API_KEY',
+}
+export function paths(id: Id, mcp = false) {
+  const h = homedir(),
+    xdg = process.env.XDG_CONFIG_HOME || join(h, '.config')
+  switch (id) {
+    case 'claude':
+      return resolve(
+        process.env.CLAUDE_CONFIG_DIR || join(h, mcp ? '' : '.claude'),
+        mcp ? '.claude.json' : 'settings.json',
+      )
+    case 'codex':
+      return resolve(process.env.CODEX_HOME || join(h, '.codex'), 'config.toml')
+    case 'droid':
+      return join(h, '.factory', mcp ? 'mcp.json' : 'settings.json')
+    case 'crush':
+      return resolve(process.env.CRUSH_GLOBAL_CONFIG || join(xdg, 'crush'), 'crush.json')
+    case 'opencode': {
+      const dir = process.env.OPENCODE_CONFIG_DIR || join(xdg, 'opencode')
+      return resolve(
+        process.env.OPENCODE_CONFIG ||
+          ['opencode.jsonc', 'opencode.json'].map((n) => join(dir, n)).find((p) => existsSync(p)) ||
+          join(dir, 'opencode.json'),
+      )
+    }
+  }
+}
+export const allowed = () => [configPath(), ...ids.flatMap((id) => [paths(id), paths(id, true)])]
+export function safeEnv() {
+  const env = { ...process.env }
+  for (const name of [
+    'GCAT_API_KEY',
+    'GCAT_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'ANTHROPIC_API_KEY',
+    'OPENAI_API_KEY',
+  ])
+    delete env[name]
+  return env
+}
+export function run(cmd: string, args: string[], env = safeEnv()) {
+  const r = spawn.sync(cmd, args, {
+    stdio: process.argv.includes('--json') ? ['inherit', 2, 2] : 'inherit',
+    env,
+  })
+  if (r.status !== 0) throw Error(cmd + ' failed. Check installation and permissions.')
+}
+export function install(id: Id) {
+  run('npm', ['install', '-g', packages[id]])
+}
+export function launch(c: Config, id: Id) {
+  if (!key(c)) throw Error('API key required')
+  const state = status(c, id)
+  if (state !== 'Configured')
+    throw Error('Refresh ' + labels[id] + ' configuration before launch: ' + state)
+  run(id, [], { ...safeEnv(), [credentials[id]]: key(c) })
+}
+const versions = new Map<Id, string>()
+export function detect(id: Id, refresh = false) {
+  if (!refresh && versions.has(id)) return versions.get(id)!
+  // Avoid starting vendor programs just to draw a menu. Some initialize
+  // services or write cache files even during a version check.
+  let v = ''
+  const extensions = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
+  outer: for (const dir of (process.env.PATH || '').split(delimiter).filter(isAbsolute)) {
+    for (const suffix of extensions) {
+      const file = join(dir, id + suffix)
+      try {
+        accessSync(file, constants.X_OK)
+        if (!statSync(file).isFile()) continue
+      } catch {
+        continue
+      }
+      v = 'installed'
+      for (const modules of [join(dir, 'node_modules'), join(dirname(dir), 'lib', 'node_modules')]) {
+        for (const pkg of id === 'opencode' ? [packages[id], 'opencode-ai'] : [packages[id]]) {
+          try {
+            const metadata = JSON.parse(readFileSync(join(modules, pkg, 'package.json'), 'utf8'))
+            if (/^\d+\.\d+\.\d+/.test(metadata.version)) {
+              v = metadata.version
+              break outer
+            }
+          } catch {
+            /* Standalone executable */
+          }
+        }
+      }
+      break outer
+    }
+  }
+  if (v === 'installed' && refresh && !process.argv.includes('--dry-run')) {
+    const r = spawn.sync(id, ['--version'], {
+      encoding: 'utf8',
+      timeout: 4500,
+      env: safeEnv(),
+      windowsHide: true,
+    })
+    v = (r.stdout || r.stderr || '').match(/\d+\.\d+\.\d+/)?.[0] || v
+  }
+  versions.set(id, v)
+  return v
+}
+function modern(obj: any) {
+  const v = detect('opencode')
+  return v && v !== 'installed' ? parseInt(v) >= 2 : !!obj.providers || !obj.provider
+}
+type Field = [Key, unknown]
+function fields(id: Id, c: Config, obj: any): Field[] {
+  const m = validModel(modelFor(c, id)),
+    small = c.smallModel && validModel(c.smallModel)
+  const names = [...new Set([m, small].filter(Boolean))]
+  const models = Object.fromEntries(names.map((name) => [name, { name }]))
+  const endpoint = base(c),
+    url = endpoint + '/v1'
+  const secret = c.embedded.includes(id) && !envKey() ? c.apiKey : undefined
+  switch (id) {
+    case 'claude':
+      return [
+        [['env', 'ANTHROPIC_BASE_URL'], endpoint],
+        [['env', 'ANTHROPIC_MODEL'], m],
+        [['env', 'ANTHROPIC_AUTH_TOKEN'], secret],
+        [['env', 'ANTHROPIC_SMALL_FAST_MODEL'], small || undefined],
+      ]
+    case 'codex':
+      return [
+        [['model'], m],
+        [['model_provider'], 'gcat'],
+        [
+          ['model_providers', 'gcat'],
+          { name: 'G-CAT', base_url: url, env_key: 'GCAT_API_KEY', wire_api: 'responses' },
+        ],
+      ]
+    case 'opencode': {
+      const v2 = modern(obj)
+      return [
+        [
+          [v2 ? 'providers' : 'provider', 'gcat'],
+          v2
+            ? {
+                name: 'G-CAT',
+                package: '@opencode/ai/providers/openai-compatible',
+                env: ['GCAT_API_KEY'],
+                settings: { baseURL: url },
+                models,
+              }
+            : {
+                name: 'G-CAT',
+                npm: '@ai-sdk/openai-compatible',
+                options: { baseURL: url, apiKey: '{env:GCAT_API_KEY}' },
+                models,
+              },
+        ],
+        [['model'], 'gcat/' + m],
+        [['small_model'], small ? 'gcat/' + small : undefined],
+      ]
+    }
+    case 'crush':
+      return [
+        [
+          ['providers', 'gcat'],
+          {
+            name: 'G-CAT',
+            type: 'completions',
+            base_url: url,
+            api_key: '$GCAT_API_KEY',
+            models: names.map((id) => ({ id, name: id })),
+          },
+        ],
+        [['models', 'large'], { provider: 'gcat', model: m }],
+        [['models', 'small'], small ? { provider: 'gcat', model: small } : undefined],
+      ]
+    case 'droid': {
+      const arr = obj.customModels ?? []
+      if (!Array.isArray(arr)) throw Error('Invalid Factory customModels')
+      const pos = arr.findIndex((x: any) => x.displayName === 'G-CAT (managed)')
+      return [
+        [
+          ['customModels', pos < 0 ? arr.length : pos],
+          {
+            displayName: 'G-CAT (managed)',
+            model: m,
+            baseUrl: url,
+            apiKey: '$' + '{GCAT_API_KEY}',
+            provider: 'generic-chat-completion-api',
+          },
+        ],
+      ]
+    }
+  }
+}
+function update(
+  tx: Transaction,
+  c: Config,
+  id: Id,
+  file: string,
+  group: string,
+  desired: Field[],
+  remove = false,
+) {
+  let raw = tx.get(file)
+  const start = raw
+  const prefix = id + '/' + group + '/'
+  const seen = new Set<string>()
+  function set(path: Key, value: unknown, drop = false) {
+    const tag = prefix + JSON.stringify(path)
+    seen.add(tag)
+    const owner = c.managed[tag]
+    if (owner && owner.file !== file) throw Error('Configuration path changed. Check ' + owner.file)
+    const current = at(documentValue(file, raw), path)
+    const changed = hash(current) !== hash(value)
+    if (drop && !owner) return
+    if (
+      !owner &&
+      !drop &&
+      value === undefined &&
+      !(id === 'claude' && path[1] === 'ANTHROPIC_AUTH_TOKEN')
+    )
+      return
+    if (!owner && !drop && value === undefined && current === undefined) return
+    if (owner ? owner.expected !== hash(current) && changed : current !== undefined && changed)
+      tx.conflicts.push(labels[id] + ' ' + path.join('.'))
+    if (changed) {
+      raw = edit(file, raw, path, value)
+      tx.fields.push(labels[id] + ' ' + path.join('.') + (value === undefined ? ' (remove)' : ' (set)'))
+    }
+    if (drop) delete c.managed[tag]
+    else c.managed[tag] = { file, path, old: owner ? owner.old : current, expected: hash(value) }
+  }
+  if (!remove)
+    for (const [path, value] of desired) {
+      const prev = c.managed[prefix + JSON.stringify(path)]
+      if (prev && value === undefined && path[1] !== 'ANTHROPIC_AUTH_TOKEN') set(path, prev.old, true)
+      else set(path, value)
+    }
+  for (const [tag, o] of Object.entries(c.managed))
+    if (tag.startsWith(prefix) && !seen.has(tag)) {
+      if (JSON.stringify(o.path) !== tag.slice(prefix.length)) throw Error('Invalid managed field')
+      set(o.path, o.old, true)
+    }
+  if (raw !== start) tx.put(file, raw, start)
+}
+export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
+  const file = paths(id)
+  const original = tx.get(file)
+  // Older helper releases appended a marker block after arbitrary tables.
+  if (id === 'codex' && original?.includes('# >>> gcat-helper')) {
+    const stripped = original.replace(/^# >>> gcat-helper[^\n]*\n[\s\S]*?^# <<< gcat-helper\r?\n?/gm, '')
+    if (stripped === original) throw Error('Incomplete legacy block in ' + file)
+    tx.conflicts.push('Migrate legacy Codex block')
+    tx.put(file, stripped, original)
+  }
+  const obj = documentValue(file, tx.get(file))
+  if (id === 'droid') {
+    // Reordering a custom model array must never remove a different entry.
+    const old = Object.entries(c.managed).find(([tag]) => tag.startsWith('droid/tool/'))
+    if (old) {
+      const [tag, o] = old
+      const index =
+        obj.customModels?.findIndex((item: any) => item.displayName === 'G-CAT (managed)') ?? -1
+      if (index < 0) {
+        delete c.managed[tag]
+      } else if (o.path[1] !== index) {
+        delete c.managed[tag]
+        o.path = ['customModels', index]
+        c.managed['droid/tool/' + JSON.stringify(o.path)] = o
+      }
+    }
+  }
+  const legacy = c.tools.includes(id) && !Object.keys(c.managed).some((k) => k.startsWith(id + '/tool/'))
+  if (legacy && id === 'opencode' && obj.provider?.gcat && modern(obj)) {
+    tx.conflicts.push('Migrate legacy OpenCode provider')
+    tx.put(file, edit(file, tx.get(file), ['provider', 'gcat'], undefined))
+  }
+  // The old release embedded tokens directly. Keep the original in the
+  // private rollback snapshot, never as the value to restore on disconnect.
+  if (legacy && id !== 'codex') {
+    const keys: Key[] =
+      id === 'claude' && /https:\/\/(ai|api)\.gcat\.ir\/?$/.test(obj.env?.ANTHROPIC_BASE_URL || '')
+        ? [
+            'ANTHROPIC_AUTH_TOKEN',
+            'ANTHROPIC_BASE_URL',
+            'ANTHROPIC_MODEL',
+            'ANTHROPIC_SMALL_FAST_MODEL',
+          ].map((k) => ['env', k])
+        : id === 'opencode'
+          ? [
+              ...(!modern(obj) && obj.provider?.gcat ? [['provider', 'gcat']] : []),
+              ...['model', 'small_model'].filter((k) => obj[k]?.startsWith('gcat/')).map((k) => [k]),
+            ]
+          : []
+    if (keys.length)
+      tx.conflicts.push((remove ? 'Remove' : 'Migrate') + ' legacy ' + labels[id] + ' settings')
+    for (const path of keys)
+      if (at(obj, path) !== undefined) tx.put(file, edit(file, tx.get(file), path, undefined))
+  }
+  update(tx, c, id, file, 'tool', remove ? [] : fields(id, c, obj), remove)
+  if (remove) {
+    c.tools = c.tools.filter((t) => t !== id)
+    c.embedded = c.embedded.filter((t) => t !== id)
+  } else if (!c.tools.includes(id)) c.tools.push(id)
+}
+export function status(c: Config, id: Id) {
+  try {
+    if (!c.tools.includes(id)) return 'Not configured'
+    const file = paths(id),
+      obj = documentValue(file, read(file))
+    const tracked = Object.entries(c.managed).filter(([k]) => k.startsWith(id + '/tool/'))
+    if (!tracked.length) return 'Legacy · review'
+    if (tracked.some(([, o]) => o.file !== file || hash(at(obj, o.path)) !== o.expected))
+      return 'Changed externally'
+    return fields(id, c, obj).every(
+      ([p, v]) => (v === undefined && p[1] !== 'ANTHROPIC_AUTH_TOKEN') || hash(at(obj, p)) === hash(v),
+    )
+      ? 'Configured'
+      : 'Refresh needed'
+  } catch {
+    return 'Check file'
+  }
+}
+export function validateServer(s: Server) {
+  if (s.type !== 'remote' && s.type !== 'local') throw Error('Unknown MCP transport')
+  if (s.type === 'remote') {
+    const u = new URL(s.url)
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password)
+      throw Error('Expected HTTP(S) MCP URL without credentials')
+  } else if (!s.command?.trim() || !Array.isArray(s.args) || s.args.some((x) => typeof x !== 'string'))
+    throw Error('Expected MCP command and an array of arguments')
+  const dict = s.type === 'remote' ? s.headers : s.env
+  if (
+    dict &&
+    (typeof dict !== 'object' ||
+      Array.isArray(dict) ||
+      Object.values(dict).some((x) => typeof x !== 'string'))
+  )
+    throw Error('Expected string values')
+  return s
+}
+const root = (id: Id, obj: any) =>
+  id === 'codex'
+    ? ['mcp_servers']
+    : id === 'opencode' && modern(obj)
+      ? ['mcp', 'servers']
+      : id === 'crush' || id === 'opencode'
+        ? ['mcp']
+        : ['mcpServers']
+export function discovered(id: Id) {
+  const file = paths(id, true),
+    obj = documentValue(file, read(file))
+  return Object.keys(at(obj, root(id, obj)) || {})
+}
+export function sync(tx: Transaction, c: Config, id: Id, only?: string) {
+  const file = paths(id, true),
+    obj = documentValue(file, tx.get(file))
+  const prefix = root(id, obj)
+  const names = new Set([
+    ...Object.keys(c.mcpServers),
+    ...Object.keys(c.managed)
+      .filter((k) => k.startsWith(id + '/mcp:'))
+      .map((k) => k.split('/')[1].slice(4)),
+  ])
+  for (const name of names) {
+    if (only && only !== name) continue
+    serverName(name)
+    const s = c.mcpServers[name]
+    const group = 'mcp:' + name
+    if (!s || !enabled(c, name, id)) {
+      update(tx, c, id, file, group, [], true)
+      continue
+    }
+    validateServer(s)
+    const remote = s.type === 'remote'
+    const basic = remote
+      ? {
+          url: s.url,
+          ...(s.headers ? { [id === 'codex' ? 'http_headers' : 'headers']: s.headers } : {}),
+        }
+      : { command: s.command, args: s.args, ...(s.env ? { env: s.env } : {}) }
+    let spec: unknown = basic
+    if (id === 'opencode')
+      spec = {
+        ...(remote
+          ? basic
+          : { command: [s.command, ...s.args], ...(s.env ? { environment: s.env } : {}) }),
+        type: s.type,
+        ...(modern(obj) ? { disabled: false } : { enabled: true }),
+      }
+    else if (id !== 'codex')
+      spec = { ...basic, ...(remote ? { type: 'http' } : id === 'claude' ? {} : { type: 'stdio' }) }
+    update(tx, c, id, file, group, [[[...prefix, name], spec]])
+  }
+}
