@@ -47,3 +47,10 @@ test("maskKey and MCP normalisation", () => {
   assert.throws(() => normalizeServer({}));
   assert.match(codexSnippet({ demo: { type: "local", command: "npx", args: ["srv"] } }), /\[mcp_servers\.demo\]/);
 });
+
+test("rankModels puts G-CAT combos first, free models last", async () => {
+  const { rankModels } = await import("../src/config.mjs");
+  assert.deepEqual(
+    rankModels(["openrouter/x:free", "cx/gpt-6-luna", "gcat-1-hera", "gcat-1-chiron"]),
+    ["gcat-1-hera", "gcat-1-chiron", "cx/gpt-6-luna", "openrouter/x:free"]);
+});

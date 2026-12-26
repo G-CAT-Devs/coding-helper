@@ -3,7 +3,7 @@
 // Wizard by default; scriptable subcommands for everything it does.
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { PLANS, FALLBACK_MODELS, endpoints, fetchModels, loadConfig, maskKey, saveConfig } from "./config.mjs";
+import { PLANS, FALLBACK_MODELS, endpoints, fetchModels, loadConfig, maskKey, rankModels, saveConfig } from "./config.mjs";
 import { TOOLS, TOOL_IDS, installTool } from "./tools.mjs";
 import { normalizeServer, syncMcp } from "./mcp.mjs";
 import { t } from "./i18n.mjs";
@@ -24,7 +24,7 @@ Usage:
   gcat-helper mcp add <name> --command CMD [--args "a b"] | --url URL
   gcat-helper mcp remove <name>
   gcat-helper mcp sync [--dry-run]    Push the MCP registry into configured tools
-  gcat-helper doctor                  Health check: Node, config, endpoint, tools
+  gcat-helper doctor [--probe]        Health check: Node, config, endpoint, tools (--probe also sends a 1-token completion)
   gcat-helper env                     Print shell exports for generic OpenAI/Anthropic tools
 
 Options: --dry-run (show, don't write) · --yes (non-interactive) · --lang en|fa
@@ -55,7 +55,7 @@ async function pickModel(cfg, flags) {
   if (flags["small-model"]) cfg.smallModel = String(flags["small-model"]);
   if (!cfg.model) {
     const { models } = await fetchModels(cfg);
-    cfg.model = models[0] || FALLBACK_MODELS[0];
+    cfg.model = rankModels(models)[0] || FALLBACK_MODELS[0];
   }
   return cfg;
 }
@@ -102,7 +102,7 @@ async function wizard(cfg, flags) {
     if (!cfg.apiKey) cfg.apiKey = (await ask(s.askKey)).trim();
     if (!requireKey(cfg)) return;
     const { ok, models, status } = await fetchModels(cfg);
-    const catalogue = models.length ? models : FALLBACK_MODELS;
+    const catalogue = models.length ? rankModels(models) : FALLBACK_MODELS;
     console.log(ok ? `Models available to your key (${catalogue.length}): ${catalogue.slice(0, 12).join(", ")}${catalogue.length > 12 ? ", …" : ""}`
                    : `⚠ Could not list models (HTTP ${status || "network"}) — continuing with defaults; check the key with \`gcat-helper doctor\`.`);
     if (!flags.yes) {
@@ -130,7 +130,7 @@ async function wizard(cfg, flags) {
   } finally { rl.close(); }
 }
 
-async function doctor(cfg) {
+async function doctor(cfg, flags = {}) {
   const { openaiBase, anthropicBase } = endpoints(cfg);
   const rows = [];
   const major = Number(process.versions.node.split(".")[0]);
@@ -140,6 +140,21 @@ async function doctor(cfg) {
   const { ok, status, models, error } = await fetchModels(cfg);
   rows.push([ok, ok ? `Endpoint reachable, ${models.length} models for this key`
                      : `Endpoint check failed (${status ? `HTTP ${status}` : error || "network"}) — wrong key, wrong plan, or ai→api cutover? Try \`gcat-helper auth --plan api\`.`]);
+  if (flags.probe && cfg.apiKey) {
+    // /v1/models can succeed while inference rejects the key (panel vs
+    // engine auth layers) — only a real completion proves the key works.
+    const model = cfg.model || rankModels(models)[0] || FALLBACK_MODELS[0];
+    try {
+      const res = await fetch(`${openaiBase}/chat/completions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }], max_tokens: 1 }),
+        signal: AbortSignal.timeout(60000),
+      });
+      rows.push([res.ok, res.ok ? `Inference probe OK (${model})`
+        : `Inference probe failed (HTTP ${res.status}, model ${model}) — key accepted by /models but rejected for inference? Check key entitlement/sync on the panel.`]);
+    } catch (err) { rows.push([false, `Inference probe error: ${err.cause?.code || err.message}`]); }
+  }
   for (const id of TOOL_IDS) {
     const tool = TOOLS[id]; const det = tool.detect();
     rows.push([det.installed, `${tool.label}: ${det.installed ? det.version || det.path : "not installed"}${tool.isConfigured() ? " · G-CAT configured ✓" : ""}`]);
@@ -178,7 +193,7 @@ export async function main(argv = process.argv.slice(2)) {
       if (!requireKey(cfg)) return;
       const { ok, status, models } = await fetchModels(cfg);
       if (!ok) { console.error(`Could not list models (HTTP ${status || "network"}).`); process.exitCode = 1; return; }
-      console.log(models.join("\n") || "(no models returned)");
+      console.log(rankModels(models).join("\n") || "(no models returned)");
       return;
     }
     case "tools":
@@ -227,7 +242,7 @@ export async function main(argv = process.argv.slice(2)) {
       } else { console.error("Usage: gcat-helper mcp list|add <name> --command CMD|--url URL|remove <name>|sync"); process.exitCode = 1; }
       return;
     }
-    case "doctor": return doctor(cfg);
+    case "doctor": return doctor(cfg, flags);
     case "env": {
       if (!requireKey(cfg)) return;
       const { openaiBase, anthropicBase } = endpoints(cfg);

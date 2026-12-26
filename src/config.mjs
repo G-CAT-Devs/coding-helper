@@ -33,9 +33,15 @@ export const PLANS = {
 };
 
 export const DEFAULT_PLAN = "current";
-// Only model id documented on the public landing page; the wizard always
-// prefers the live catalogue from GET /v1/models when a key is available.
-export const FALLBACK_MODELS = ["gpt-4o"];
+// G-CAT's own routed combos, seen in the live catalogue (2026-12-26);
+// the wizard always prefers the live catalogue from GET /v1/models.
+export const FALLBACK_MODELS = ["gcat-1-chiron", "gcat-1-hera", "gcat-1-clio"];
+
+/** Order a catalogue so G-CAT combos come first, free/third-party last. */
+export function rankModels(models) {
+  const score = (id) => id.startsWith("gcat-") ? 0 : id.includes(":free") ? 2 : 1;
+  return [...models].sort((a, b) => score(a) - score(b));
+}
 
 export function helperHome(env = process.env) {
   return env.GCAT_HELPER_HOME || join(homedir(), ".gcat-helper");
