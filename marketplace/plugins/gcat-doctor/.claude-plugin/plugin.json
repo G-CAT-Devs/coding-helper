@@ -1,7 +1,7 @@
 {
   "name": "gcat-doctor",
   "description": "Diagnose G-CAT connection and configuration errors",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": {
     "name": "G-CAT"
   }

@@ -14,9 +14,15 @@ First launch guides you through language, endpoint, key, models and tools. Use a
 
 The wizard previews global changes. Installing tools with npm, registering marketplaces and managing plugins are separate operations with their own prompts. They are outside configuration rollback.
 
+## Gateway selection
+
+The canonical API is `https://api.gcat.ir/v1`. Existing and fresh installations retain the `current` compatibility route at `https://ai.gcat.ir/v1` pending authenticated cutover checks. Run `gcat-helper models --plan api --clear-base-url` to check the canonical catalogue without changing files. Run `gcat-helper auth --plan api` to opt in. A trusted `--base-url` takes precedence until explicitly cleared with `--clear-base-url`. Review the effective URL with `status` before sending a key. The plan selects a host only.
+
+Setup now requires a successful catalogue lookup and a listed ID. `models --details` shows reported context lengths when available. Model listings do not guarantee inference, streaming or a price. The helper does not retry another model, route or billing method after a denial.
+
 ## Credentials and models
 
-Get a key at [G-CAT](https://ai.gcat.ir). Prefer masked `gcat-helper auth` or pipe a secret manager’s output to `gcat-helper auth --key-stdin`. The legacy positional key can appear in history. Shell exports from `gcat-helper env` contain plaintext secrets.
+Get a key at [G-CAT Panel](https://panel.gcat.ir). Prefer masked `gcat-helper auth` or pipe a secret manager’s output to `gcat-helper auth --key-stdin`. The legacy positional key can appear in history. Shell exports from `gcat-helper env` contain plaintext secrets.
 
 The helper reads `GCAT_API_KEY`, then `GCAT_KEY`, then the saved key. An environment override is never copied into settings. Interactive key entry saves plaintext in `~/.gcat-helper/config.json` after approval. Keep the helper directory private. It also holds the catalogue, managed settings, prior values and backups, which can include older credentials. Files are created with mode 0600 on POSIX. Windows uses inherited filesystem permissions. `GCAT_HELPER_HOME` relocates helper data only.
 
@@ -30,7 +36,7 @@ Use `gcat-helper launch <tool>` to provide the saved key just to the child proce
 | crush | Crush | GCAT_API_KEY | Chat Completions |
 | droid | Factory Droid | GCAT_API_KEY | Chat Completions |
 
-Factory may require its own sign-in. Choose **G-CAT (managed)** in its model selector. A configured file or successful model listing does not prove inference access. Use `doctor --probe --tool <id>` to send a small, potentially billable test. If the catalogue succeeds and inference returns 401, check account entitlements and gateway key synchronization.
+Factory may require its own sign-in. Choose **G-CAT (managed)** in its model selector. A configured file or successful model listing does not prove inference access. Use `doctor --probe --allow-billable --tool <id>` to send a small, potentially billable test. If the catalogue succeeds and inference returns 401, check account entitlements and gateway key synchronization.
 
 ## Commands
 
@@ -45,6 +51,7 @@ gcat-helper status --json
 gcat-helper models --search gcat
 gcat-helper tools
 gcat-helper install claude codex opencode crush droid
+gcat-helper update codex
 gcat-helper configure codex --model gcat-1-chiron --dry-run
 gcat-helper unconfigure codex
 gcat-helper doctor
@@ -53,6 +60,8 @@ gcat-helper backup list
 gcat-helper backup restore <id> --dry-run
 gcat-helper backup restore <id> --yes
 ```
+
+Install skips clients already on PATH. Use `update` for current npm packages and the original installer for native installations or OpenCode v1. Unconfigure removes managed tool settings. MCP servers and installed binaries have separate lifecycles.
 
 Use `configure --model` for tool overrides. Choose global defaults and favorites under Models. For unattended setup, supply `GCAT_API_KEY` and use `--yes --tool codex`. Without a selection unattended setup uses previously configured tools or Claude Code. The original piped setup accepts one answer per line for language, plan, key if needed, model and comma-separated tools.
 
@@ -80,6 +89,6 @@ The bundled G-CAT marketplace contains setup, diagnostics, models and MCP skills
 
 ## Development
 
-Run `npm test` to build TypeScript and run isolated tests, then `npm pack --dry-run` to inspect the distribution. See [routing](docs/ROUTING.md) and [release verification](docs/RELEASING.md).
+Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside a registry copy of v1.0.0. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/RELEASING.md).
 
 MIT © G-CAT
