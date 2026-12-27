@@ -1,0 +1,131 @@
+// Run via npm run smoke. The only network dependency is the public npm registry.
+import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve, dirname } from 'node:path'
+import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import spawn from 'cross-spawn'
+
+const root = mkdtempSync(join(tmpdir(), 'gcat artifact '))
+const { name, version } = JSON.parse(readFileSync('package.json', 'utf8'))
+const candidate = resolve('g-cat-coding-helper-' + version + '.tgz')
+const npm = (...args) =>
+  execFileSync(process.execPath, [process.env.npm_execpath, ...args], {
+    encoding: 'utf8',
+    timeout: 150000,
+  })
+const server = createServer((req, res) => {
+  assert.equal(req.method, 'GET')
+  assert.equal(req.url, '/v1/models')
+  assert.equal(req.headers.authorization, 'Bearer fixture-only')
+  res.setHeader('content-type', 'application/json')
+  res.end(JSON.stringify({ data: [{ id: 'one' }, { id: 'two' }] }))
+})
+try {
+  const packed = JSON.parse(npm('pack', '--json', '--ignore-scripts'))[0]
+  assert.equal(resolve(packed.filename), candidate)
+  for (const { path } of packed.files) {
+    assert.match(
+      path,
+      /^(?:bin\/gcat-helper\.mjs|dist\/[\w-]+\.js|marketplace\/.+\.(?:md|json)|package\.json|README(?:\.fa)?\.md|LICENSE|CHANGELOG\.md)$/,
+    )
+    assert.doesNotMatch(readFileSync(path, 'utf8'), /sk-[a-zA-Z0-9_-]{18,}/)
+  }
+  console.log(version, packed.files.length, 'files', packed.integrity)
+  const previous = join(
+    root,
+    npm('pack', name + '@1.0.0', '--silent', '--ignore-scripts', '--pack-destination', root).trim(),
+  )
+  assert.equal(
+    createHash('sha512').update(readFileSync(previous)).digest('base64'),
+    'p30w72I9BNIbfv/zVKf4NTOtBDLsb9aT8wpcadR4pSE8/jCTUkTB+2p1DsNaUadJ3zlVMZ+vGfaaSi4EpAZ+qA==',
+  )
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const url = 'http://127.0.0.1:' + server.address().port
+  for (const upgrade of [false, true]) {
+    const prefix = mkdtempSync(join(root, 'install '))
+    const home = join(prefix, 'test user')
+    const bin = join(prefix, 'node_modules', '.bin')
+    const env = { ...process.env }
+    for (const k in env)
+      if (/^(path|GCAT_.*|NODE_OPTIONS|OPENCODE_.*|CLAUDE_CONFIG_DIR|CRUSH_GLOBAL_CONFIG)$/i.test(k))
+        delete env[k]
+    Object.assign(env, {
+      PATH: dirname(process.execPath),
+      HOME: home,
+      USERPROFILE: home,
+      GCAT_HELPER_HOME: join(home, 'helper'),
+      CODEX_HOME: join(home, 'codex'),
+      XDG_CONFIG_HOME: join(home, 'config'),
+      GCAT_API_KEY: 'fixture-only',
+    })
+    const install = (file) =>
+      npm(
+        'install',
+        '--prefix',
+        prefix,
+        '--no-save',
+        '--prefer-offline',
+        '--ignore-scripts',
+        '--no-fund',
+        '--no-audit',
+        file,
+      )
+    async function cli(command, ...args) {
+      const child = spawn(join(bin, command), args, { env, cwd: prefix })
+      let output = ''
+      for (const stream of [child.stdout, child.stderr])
+        stream.on('data', (data) => {
+          output += data
+        })
+      const [code] = await once(child, 'close')
+      assert.ok(!output.includes('fixture-only'))
+      assert.equal(code, 0, output)
+      return output.trim()
+    }
+    const run = async (...args) => JSON.parse(await cli('gcat-helper', ...args, '--json'))
+    const setup = () =>
+      run('configure', 'codex', 'opencode', 'claude', 'crush', 'droid', '--base-url', url)
+    if (upgrade) {
+      install(previous)
+      assert.equal(await cli('gchelper', '--version'), '1.0.0')
+      await setup()
+    }
+    install(candidate)
+    assert.match(await cli('gcat-helper', '--help'), /Usage:/)
+    assert.equal(await cli('gchelper', '--version'), version)
+    const first = await setup()
+    if (!upgrade) assert.equal(first.files.length, 6)
+    const config = join(home, 'helper', 'config.json')
+    const before = readFileSync(config, 'utf8')
+    assert.ok(!before.includes('fixture-only'))
+    install(candidate)
+    assert.deepEqual((await setup()).files, [])
+    const change = await run('configure', 'codex', '--model', 'two')
+    assert.ok(change.backup)
+    assert.match(readFileSync(join(home, 'codex', 'config.toml'), 'utf8'), /model = "two"/)
+    await run('backup', 'restore', change.backup, '--yes')
+    assert.equal(readFileSync(config, 'utf8'), before)
+    assert.match(readFileSync(join(home, 'codex', 'config.toml'), 'utf8'), /model = "one"/)
+    if (upgrade) {
+      install(previous)
+      assert.equal((await run('status')).model, 'one')
+      assert.equal(await cli('gchelper', '--version'), '1.0.0')
+    } else {
+      await run('backup', 'restore', first.backup, '--yes')
+      assert.ok(!existsSync(config))
+    }
+    console.log(
+      upgrade
+        ? 'v1.0.0 upgrade, repeat and downgrade passed'
+        : 'fresh install, repeat and restore passed',
+    )
+  }
+} finally {
+  server.close()
+  rmSync(root, { recursive: true, force: true })
+}

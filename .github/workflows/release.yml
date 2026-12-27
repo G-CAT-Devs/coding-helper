@@ -4,19 +4,30 @@ on:
     tags: ["v*"]
 permissions:
   contents: read
-  id-token: write
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
           registry-url: https://registry.npmjs.org
-      # Trusted publishing (OIDC) needs npm >= 11.5.1; no NPM_TOKEN secret.
-      - run: npm install -g npm@latest
+      - name: Require a matching stable release tag
+        run: |
+          node -e "const v=require('./package.json').version; if (!/^\d+\.\d+\.\d+$/.test(v) || 'v'+v !== process.env.GITHUB_REF_NAME) process.exit(1)"
       - run: npm ci
+      - run: npm run lint
       - run: npm test
-      - run: npm pack --dry-run
-      - run: npm publish --access public --provenance
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run smoke
+      # Node 24 runners include npm with trusted publishing support.
+      - name: Publish the tested tarball using OIDC
+        run: |
+          version=$(node -p "require('./package.json').version")
+          npm publish "./g-cat-coding-helper-$version.tgz" --access public --provenance --ignore-scripts
