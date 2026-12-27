@@ -83,8 +83,13 @@ export function run(cmd: string, args: string[], env = safeEnv()) {
   })
   if (r.status !== 0) throw Error(cmd + ' failed. Check installation and permissions.')
 }
-export function install(id: Id) {
-  run('npm', ['install', '-g', packages[id]])
+export function install(id: Id, update = false) {
+  const installed = detect(id, true)
+  if (installed && !update) return
+  if (installed === 'installed' || (id === 'opencode' && installed.startsWith('1.')))
+    throw Error('Use the original installer to update ' + labels[id] + ' or check PATH.')
+  run('npm', ['install', '-g', packages[id] + (update ? '@latest' : '')])
+  versions.delete(id)
 }
 export function launch(c: Config, id: Id) {
   if (!key(c)) throw Error('API key required')
@@ -125,15 +130,6 @@ export function detect(id: Id, refresh = false) {
       }
       break outer
     }
-  }
-  if (v === 'installed' && refresh && !process.argv.includes('--dry-run')) {
-    const r = spawn.sync(id, ['--version'], {
-      encoding: 'utf8',
-      timeout: 4500,
-      env: safeEnv(),
-      windowsHide: true,
-    })
-    v = (r.stdout || r.stderr || '').match(/\d+\.\d+\.\d+/)?.[0] || v
   }
   versions.set(id, v)
   return v
@@ -246,6 +242,35 @@ function update(
     if (owner && owner.file !== file) throw Error('Configuration path changed. Check ' + owner.file)
     const current = at(documentValue(file, raw), path)
     const changed = hash(current) !== hash(value)
+    // Keep ownership of existing providers at field level, including nested JSONC
+    // settings. Respect the whole-table snapshots already written by v1.0.0.
+    if (
+      !drop &&
+      !owner &&
+      group === 'tool' &&
+      current !== undefined &&
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    ) {
+      if (!current || typeof current !== 'object' || Array.isArray(current))
+        throw Error('Invalid provider section in ' + file)
+      if (id === 'droid')
+        throw Error('A custom model already uses G-CAT (managed). Rename it in ' + file)
+      for (const [k, v] of Object.entries(value)) set([...path, k], v)
+      return
+    }
+    if (
+      !owner &&
+      current !== undefined &&
+      (path.at(-1) === 'ANTHROPIC_AUTH_TOKEN' ||
+        (/^(apiKey|api_key)$/.test(String(path.at(-1))) && changed))
+    )
+      throw Error('Existing credential in ' + file + '. Back it up and remove it before setup.')
+    if (owner && current && typeof current === 'object' && owner.expected !== hash(current) && changed)
+      throw Error(
+        'Provider or server edited externally in ' + file + '. Reconcile changes before retrying.',
+      )
     if (drop && !owner) return
     if (
       !owner &&
@@ -288,6 +313,19 @@ export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
     tx.put(file, stripped, original)
   }
   const obj = documentValue(file, tx.get(file))
+  if (!remove) {
+    // Changing only the URL could forward existing credentials to a different service.
+    const provider = obj.model_providers?.gcat
+    if (
+      (id === 'claude' && obj.env?.ANTHROPIC_API_KEY) ||
+      (id === 'codex' &&
+        (provider?.experimental_bearer_token || provider?.http_headers || provider?.env_http_headers)) ||
+      (id === 'opencode' &&
+        (obj.providers?.gcat?.settings?.apiKey || obj.providers?.gcat?.settings?.headers)) ||
+      (id === 'crush' && obj.providers?.gcat?.extra_headers)
+    )
+      throw Error('Review conflicting credentials or headers in ' + file + ' before changing providers.')
+  }
   if (id === 'droid') {
     // Reordering a custom model array must never remove a different entry.
     const old = Object.entries(c.managed).find(([tag]) => tag.startsWith('droid/tool/'))
@@ -346,11 +384,12 @@ export function status(c: Config, id: Id) {
     if (!tracked.length) return 'Legacy · review'
     if (tracked.some(([, o]) => o.file !== file || hash(at(obj, o.path)) !== o.expected))
       return 'Changed externally'
-    return fields(id, c, obj).every(
-      ([p, v]) => (v === undefined && p[1] !== 'ANTHROPIC_AUTH_TOKEN') || hash(at(obj, p)) === hash(v),
-    )
-      ? 'Configured'
-      : 'Refresh needed'
+    function matches(p: Key, v: unknown): boolean {
+      if (v && typeof v === 'object' && !Array.isArray(v))
+        return Object.entries(v).every(([k, child]) => matches([...p, k], child))
+      return (v === undefined && p[1] !== 'ANTHROPIC_AUTH_TOKEN') || hash(at(obj, p)) === hash(v)
+    }
+    return fields(id, c, obj).every(([p, v]) => matches(p, v)) ? 'Configured' : 'Refresh needed'
   } catch {
     return 'Check file'
   }

@@ -32,7 +32,7 @@ export type Config = {
   serverOverrides: Partial<Record<Id, Record<string, boolean>>>
   managed: Record<string, Owner>
   embedded: Id[]
-  cache?: { base: string; models: string[]; date: string }
+  cache?: { base: string; models: string[]; date: string; context?: Record<string, number> }
 }
 export const envKey = () => process.env.GCAT_API_KEY || process.env.GCAT_KEY || ''
 export const key = (c: Config) => envKey() || c.apiKey
@@ -40,7 +40,7 @@ export const masked = (c: Config) =>
   key(c) ? '•••••••• (' + (envKey() ? 'environment' : 'saved') + ')' : 'Not set'
 export function clean(s: string, secret = '') {
   return (secret ? s.replaceAll(secret, '[hidden]') : s)
-    .replace(/sk-[a-zA-Z0-9._-]+/g, '[hidden]')
+    .replace(/\bsk-[a-zA-Z0-9._-]+/gi, '[hidden]')
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
 }
 export function load() {
@@ -70,8 +70,10 @@ export function load() {
     old.schema > 1 ||
     !['current', 'api'].includes(cfg.plan) ||
     ![cfg.tools, cfg.disabled, cfg.favorites, cfg.recent, cfg.embedded].every(Array.isArray) ||
-    !cfg.mcpServers ||
-    !cfg.managed ||
+    ![cfg.mcpServers, cfg.managed, cfg.overrides, cfg.serverOverrides].every(
+      (o) => o && typeof o === 'object' && !Array.isArray(o),
+    ) ||
+    ![cfg.baseUrlOverride, cfg.model, cfg.smallModel].every((v) => typeof v === 'string') ||
     typeof cfg.apiKey !== 'string'
   )
     throw Error('Invalid or newer helper configuration')
@@ -102,11 +104,24 @@ export function setEnabled(c: Config, name: string, on: boolean, id?: Id) {
   c.disabled = c.disabled.filter((n) => n !== name)
   if (!on) c.disabled.push(name)
 }
+export function endpointOptions(
+  c: Config,
+  flags: { plan?: Config['plan']; baseUrl?: string; clearBaseUrl?: boolean },
+) {
+  if (flags.baseUrl !== undefined && (flags.clearBaseUrl || !flags.baseUrl.trim()))
+    throw Error('Specify one URL or use --clear-base-url')
+  if (flags.plan) c.plan = flags.plan
+  if (flags.clearBaseUrl) c.baseUrlOverride = ''
+  if (flags.baseUrl) c.baseUrlOverride = flags.baseUrl
+  base(c)
+}
 export function base(c: Config) {
   const u = new URL(
     c.baseUrlOverride || (c.plan === 'api' ? 'https://api.gcat.ir' : 'https://ai.gcat.ir'),
   )
   if (
+    /[?#$\s\\]/.test(c.baseUrlOverride) ||
+    [key(c), c.apiKey].some((k) => k && c.baseUrlOverride.includes(k)) ||
     u.username ||
     u.password ||
     u.search ||
@@ -121,7 +136,12 @@ export function base(c: Config) {
 }
 export const defaults = ['gcat-1-chiron', 'gcat-1-hera', 'gcat-1-clio']
 export function validModel(s: string) {
-  if (typeof s !== 'string' || !/^[\w][\w./:@+-]{0,255}$/.test(s))
+  if (
+    typeof s !== 'string' ||
+    /(^|[/:])sk-/i.test(s) ||
+    Object.hasOwn(Object.prototype, s) ||
+    !/^[\w][\w./:@+-]{0,255}$/.test(s)
+  )
     throw Error('Invalid model identifier')
   return s
 }
@@ -139,7 +159,121 @@ export const modelFor = (c: Config, id: Id) => c.overrides[id] || c.model || def
 export function catalogue(c: Config) {
   return c.cache?.base === base(c) ? c.cache.models : defaults
 }
+export function requireModels(c: Config, tools: readonly Id[], includeDefaults = false) {
+  const models = c.cache?.base === base(c) ? c.cache.models : []
+  const selected = tools.map((id) => modelFor(c, id))
+  if (includeDefaults && c.model) selected.push(c.model)
+  if (
+    c.smallModel &&
+    (includeDefaults || tools.some((id) => ['claude', 'opencode', 'crush'].includes(id)))
+  )
+    selected.push(c.smallModel)
+  for (const m of selected)
+    if (!models.includes(validModel(m)))
+      throw Error('Model unavailable in this catalogue: ' + m + '. Run models and select a listed ID.')
+}
 export type Result = { ok: boolean; status: number; message: string }
+
+function denial(status: number, error: any) {
+  // Do not display server text. Gateways can echo request headers and payloads.
+  const code = [error?.code, error?.type].join(' ').toLowerCase()
+  if (/quota|insufficient_(balance|credits)|credit_balance|billing_hard_limit/.test(code))
+    return 'Quota or credit exhausted'
+  if (/expired/.test(code)) return 'Credential expired'
+  if (/model_not_found|unsupported_model|provider_not_configured/.test(code))
+    return 'Model or provider unavailable'
+  if (/rate_limit/.test(code)) return 'Rate limited'
+  if (status === 401) return 'Authentication rejected. Check key and model access.'
+  if (status === 402) return 'Payment or credit required'
+  if (status === 403) return 'Access denied'
+  if (status === 404) return 'Route or model unavailable'
+  if (status === 429) return 'Rate or quota limit'
+  if (status >= 300 && status < 400) return 'Redirect refused'
+  return 'Gateway rejected request'
+}
+
+async function streamingResult(response: Response) {
+  const invalid = 'Expected a completed Responses event stream'
+  if (!response.body || !/^text\/event-stream\b/i.test(response.headers.get('content-type') || ''))
+    return invalid
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let pending = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return invalid
+      pending += decoder.decode(value, { stream: true })
+      if (pending.length > 1024 * 1024) return invalid
+      const events = pending.split(/\r?\n\r?\n/)
+      pending = events.pop()!
+      for (const event of events) {
+        const data = event
+          .split(/\r?\n/)
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trimStart())
+          .join('\n')
+        if (!data) continue
+        if (data === '[DONE]') return invalid
+        const item = JSON.parse(data)
+        const r = item?.response
+        if (
+          item?.error ||
+          r?.error ||
+          ['error', 'response.failed', 'response.incomplete'].includes(item?.type)
+        )
+          return denial(response.status, item?.error || r?.error || item)
+        if (item?.type === 'response.completed')
+          return r?.status === 'completed' &&
+            typeof r.id === 'string' &&
+            r.id &&
+            Array.isArray(r.output) &&
+            r.output.some(
+              (part: any) =>
+                part?.type === 'message' &&
+                Array.isArray(part.content) &&
+                part.content.some(
+                  (block: any) => block?.type === 'output_text' && typeof block.text === 'string',
+                ),
+            )
+            ? ''
+            : invalid
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}
+
+function discover(c: Config, host: string, data: any) {
+  if (!Array.isArray(data?.data)) return 'Invalid model catalogue'
+  const found: string[] = []
+  const context: Record<string, number> = Object.create(null)
+  for (const item of data.data) {
+    // Only the public id is a routable identifier. Never promote provider or display names.
+    if (item?.available === false || item?.enabled === false) continue
+    let id: string
+    try {
+      id = validModel(item?.id)
+    } catch {
+      continue
+    }
+    if ([key(c), c.apiKey].some((k) => k && id.includes(k))) continue
+    found.push(id)
+    if (Number.isSafeInteger(item.context_length) && item.context_length > 0)
+      context[id] = item.context_length
+  }
+  const models = rankModels(found)
+  if (!models.length) return 'No usable models returned'
+  if (
+    c.cache?.base !== host ||
+    hash(c.cache.models) !== hash(models) ||
+    hash(c.cache.context ?? {}) !== hash(context)
+  )
+    c.cache = { base: host, models, date: new Date().toISOString(), context }
+  return ''
+}
+
 export async function check(c: Config, id?: Id, fetcher = fetch): Promise<Result> {
   const host = base(c)
   if (!key(c)) return { ok: false, status: 0, message: 'API key required' }
@@ -150,11 +284,17 @@ export async function check(c: Config, id?: Id, fetcher = fetch): Promise<Result
       : id === 'claude'
         ? 'messages'
         : 'chat/completions'
-  const model = id ? modelFor(c, id) : ''
+  const model = id ? validModel(modelFor(c, id)) : ''
   const payload =
     route === 'responses'
-      ? { model, input: 'ping', max_output_tokens: 16, store: false }
+      ? { model, input: 'ping', max_output_tokens: 16, store: false, stream: true }
       : { model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1 }
+  let status = 0
+  const failure = (reason: string) => ({
+    ok: false,
+    status,
+    message: route + (status ? ' HTTP ' + status : '') + ' · ' + reason,
+  })
   try {
     const response = await fetcher(host + '/v1/' + route, {
       redirect: 'manual',
@@ -163,68 +303,42 @@ export async function check(c: Config, id?: Id, fetcher = fetch): Promise<Result
         Authorization: 'Bearer ' + key(c),
         'Content-Type': 'application/json',
         ...(id === 'claude' ? { 'anthropic-version': '2023-06-01' } : {}),
+        ...(id === 'codex' ? { Accept: 'text/event-stream' } : {}),
       },
       ...(id ? { method: 'POST', body: JSON.stringify(payload) } : {}),
     })
-    const status = response.status
-    if (!response.ok)
-      return {
-        ok: false,
-        status,
-        message:
-          route +
-          ' HTTP ' +
-          status +
-          ' · ' +
-          (status === 401
-            ? id
-              ? 'Inference rejected. Check model access and gateway key synchronization.'
-              : 'Key rejected'
-            : status === 403
-              ? 'Access denied'
-              : status === 429
-                ? 'Rate or credit limit'
-                : status === 404
-                  ? 'Route or model unavailable'
-                  : status < 400
-                    ? 'Redirect refused'
-                    : 'Service error'),
+    status = response.status
+    if (!response.ok) {
+      const data = (await response.json().catch(() => null)) as any
+      return failure(denial(status, data?.error ?? data))
+    }
+    if (id === 'codex') {
+      const problem = await streamingResult(response)
+      if (problem) return failure(problem)
+    } else {
+      const data = (await response.json()) as any
+      if (data?.error) return failure(denial(status, data.error))
+      if (!id) {
+        const problem = discover(c, host, data)
+        if (problem) return failure(problem)
+        return { ok: true, status, message: c.cache!.models.length + ' models available' }
       }
-    const data = (await response.json()) as any
-    if (id) {
-      const ok = !!(route === 'responses'
-        ? Array.isArray(data.output) && data.output.length > 0 && data.status !== 'failed' && !data.error
-        : route === 'messages'
-          ? data.content?.length
-          : data.choices?.length)
-      return { status, ok, message: route + ' · ' + model + (ok ? ' verified' : ' unexpected response') }
+      const valid =
+        id === 'claude'
+          ? Array.isArray(data?.content) &&
+            data.content.some((part: any) => part?.type === 'text' && typeof part.text === 'string')
+          : Array.isArray(data?.choices) &&
+            data.choices.some((choice: any) => typeof choice?.message?.content === 'string')
+      if (!valid) return failure('Unexpected response')
     }
-    if (!Array.isArray(data?.data)) throw Error()
-    const models = rankModels(
-      data.data
-        .map((x: any) => x?.id)
-        .filter(
-          (m: unknown) =>
-            typeof m === 'string' &&
-            /^[\w][\w./:@+-]{0,255}$/.test(m) &&
-            !m.includes(key(c)) &&
-            !m.startsWith('sk-'),
-        ),
-    )
-    if (!models.length) return { ok: false, status, message: 'No models returned' }
-    if (c.cache?.base !== host || hash(c.cache.models) !== hash(models))
-      c.cache = { base: host, models, date: new Date().toISOString() }
-    return { ok: true, status, message: models.length + ' models available' }
+    return { ok: true, status, message: route + ' · ' + model + ' verified' }
   } catch (e) {
-    return {
-      ok: false,
-      status: 0,
-      message:
-        e instanceof SyntaxError
-          ? 'Invalid JSON response'
-          : e instanceof Error && e.name === 'TimeoutError'
-            ? 'Connection timed out'
-            : 'Network or catalogue error',
-    }
+    return failure(
+      e instanceof SyntaxError
+        ? 'Invalid JSON response'
+        : e instanceof Error && e.name === 'TimeoutError'
+          ? 'Connection timed out'
+          : 'Network or response error',
+    )
   }
 }
