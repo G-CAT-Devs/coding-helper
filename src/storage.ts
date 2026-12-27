@@ -131,7 +131,23 @@ export class Transaction {
 export function restore(id: string, allowed: string[]) {
   if (!listBackups().includes(id)) throw Error('Unknown backup ID')
   const tx = new Transaction()
-  const entries: Snapshot[] = JSON.parse(read(join(backups(), id + '.json'))!)
+  let entries: Snapshot[]
+  try {
+    entries = JSON.parse(read(join(backups(), id + '.json'))!)
+  } catch {
+    throw Error('Invalid backup JSON')
+  }
+  if (
+    !Array.isArray(entries) ||
+    entries.some(
+      (x) =>
+        !x ||
+        typeof x.file !== 'string' ||
+        (x.before !== null && typeof x.before !== 'string') ||
+        typeof x.expected !== 'string',
+    )
+  )
+    throw Error('Invalid backup entries')
   for (const { file, before, expected } of entries) {
     if (!allowed.includes(file)) throw Error('Unexpected restore path: ' + file)
     const current = read(file)
@@ -157,7 +173,7 @@ export function at(obj: any, path: Key) {
   return obj
 }
 
-// Only edit root assignments or whole named tables. Parse the result again
+// Edit root assignments, provider fields or named tables. Parse the result again
 // and reject any rewrite that would change a neighboring table or assignment.
 function tomlEdit(raw: string, path: Key, value: any) {
   const tree = parseToml(raw) as any
@@ -165,10 +181,16 @@ function tomlEdit(raw: string, path: Key, value: any) {
     eol = raw.includes('\r\n') ? '\r\n' : '\n'
   const headers = lines.map((l, i) => (l.trimStart().startsWith('[') ? i : -1)).filter((i) => i >= 0)
   const name = path.join('.')
-  if (path.length === 1) {
-    const end = headers[0] ?? lines.length
-    const n = lines.findIndex((l, i) => i < end && new RegExp('^\\s*' + name + '\\s*=').test(l))
-    const line = stringify({ [name]: value ?? '' }).trim()
+  if (path.length === 1 || path.length === 3) {
+    const table = path.slice(0, -1).join('.')
+    const start = table ? headers.find((i) => lines[i].split('#')[0].trim() === '[' + table + ']') : -1
+    if (start === undefined) throw Error('Cannot safely edit inline TOML table ' + table)
+    const field = String(path.at(-1))
+    const end = headers.find((i) => i > start) ?? lines.length
+    const n = lines.findIndex(
+      (l, i) => i > start && i < end && new RegExp('^\\s*' + field + '\\s*=').test(l),
+    )
+    const line = stringify({ [field]: value ?? '' }).trim()
     if (n >= 0) {
       const comment = lines[n].match(/(\s+#[^\r\n]*)$/)?.[1] || ''
       lines.splice(n, 1, ...(value === undefined ? [] : [line + comment]))
@@ -193,7 +215,7 @@ function tomlEdit(raw: string, path: Key, value: any) {
       )
   }
   let parent = tree
-  if (path.length === 2) parent = tree[path[0]] ??= {}
+  for (const key of path.slice(0, -1)) parent = parent[key] ??= {}
   if (value === undefined) delete parent[path.at(-1)!]
   else parent[path.at(-1)!] = value
   const next = lines.join(eol)

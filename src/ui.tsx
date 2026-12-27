@@ -16,6 +16,8 @@ import {
   clean,
   masked,
   catalogue,
+  endpointOptions,
+  requireModels,
   modelFor,
   type Id,
 } from './config.js'
@@ -38,11 +40,7 @@ const cancel = Symbol('back')
 export async function start(entry: string, flags: Record<string, any>) {
   let { cfg: c, raw } = load()
   if (flags.lang) c.lang = flags.lang
-  if (flags.plan) {
-    c.plan = flags.plan
-    c.baseUrlOverride = ''
-  }
-  if (flags.baseUrl) c.baseUrlOverride = flags.baseUrl
+  endpointOptions(c, flags)
   let app: ReturnType<typeof render> | undefined
   let seq = 0,
     live = '',
@@ -205,8 +203,8 @@ export async function start(entry: string, flags: Record<string, any>) {
     const selected = await menu(
       t('Connection', 'اتصال'),
       [
-        ['current', 'ai.gcat.ir', 'Default'],
-        ['api', 'api.gcat.ir', 'Alternate'],
+        ['current', 'ai.gcat.ir', 'Compatibility'],
+        ['api', 'api.gcat.ir', 'Canonical'],
         ['custom', t('Custom URL', 'نشانی دلخواه')],
       ],
       [t('Current', 'فعلی') + '  ' + base(c)],
@@ -217,6 +215,11 @@ export async function start(entry: string, flags: Record<string, any>) {
       c.baseUrlOverride = await input('HTTPS base URL', [], false, c.baseUrlOverride)
       await confirm('Trust this gateway?', ['Your key will be sent to ' + base(c)])
     } else {
+      if (c.baseUrlOverride)
+        await confirm('Clear custom endpoint?', [
+          base(c),
+          'Switch to ' + (selected === 'api' ? 'api.gcat.ir' : 'ai.gcat.ir'),
+        ])
       c.plan = selected === 'api' ? 'api' : 'current'
       c.baseUrlOverride = ''
     }
@@ -226,12 +229,7 @@ export async function start(entry: string, flags: Record<string, any>) {
     probed = ''
     verified = ''
     const r = await busy(t('Checking connection', 'بررسی اتصال'), () => check(c))
-    if (!r.ok) {
-      if ([401, 403].includes(r.status) || !key(c)) throw Error(r.message)
-      const source = c.cache?.base === base(c) ? 'cached models' : 'offline defaults'
-      await confirm(r.message, ['⚠ Key unverified. Continue with ' + source + '?'])
-      return
-    }
+    if (!r.ok) throw Error(r.message)
     verified = base(c) + key(c)
     live = r.message
     if (!c.model) choose(c, catalogue(c)[0])
@@ -246,7 +244,7 @@ export async function start(entry: string, flags: Record<string, any>) {
       const answer = await input(
         t('Enter API key', 'کلید را وارد کنید'),
         [
-          'Panel    ' + (c.plan === 'current' ? 'https://ai.gcat.ir' : 'https://panel.gcat.ir'),
+          'Panel    https://panel.gcat.ir',
           'API      ' + base(c) + '/v1',
           t(
             'Saved in the private helper config after review.',
@@ -264,6 +262,7 @@ export async function start(entry: string, flags: Record<string, any>) {
     await validate()
   }
   async function pick(id?: Id, small = false) {
+    if (!live || verified !== base(c) + key(c) || !c.cache) await validate()
     const models = catalogue(c)
     const source =
       live || (c.cache?.base === base(c) ? 'Cached · ' + c.cache.date.slice(0, 10) : 'Offline defaults')
@@ -290,11 +289,9 @@ export async function start(entry: string, flags: Record<string, any>) {
               ? 'Recent'
               : m.startsWith('gcat-')
                 ? 'G-CAT'
-                : m.includes(':free')
-                  ? 'Free'
-                  : m.includes('/')
-                    ? m.split('/')[0]
-                    : 'Other',
+                : m.includes('/')
+                  ? m.split('/')[0]
+                  : 'Other',
         ]),
         ['!custom', t('Enter another model ID', 'ورود شناسه مدل دیگر')],
       ],
@@ -308,6 +305,7 @@ export async function start(entry: string, flags: Record<string, any>) {
       return
     }
     const m = selected === '!custom' ? await input('Model ID') : selected
+    if (!models.includes(m)) throw Error('Select a listed model ID')
     if (small) c.smallModel = validModel(m)
     else choose(c, m, id)
   }
@@ -323,7 +321,7 @@ export async function start(entry: string, flags: Record<string, any>) {
       missing.map((id) => 'npm install -g ' + packages[id]),
     )
     if (action === 'install') {
-      await external(() => missing.forEach(install))
+      await external(() => missing.forEach((id) => install(id)))
       for (const id of missing) detect(id, true)
     }
   }
@@ -382,6 +380,7 @@ export async function start(entry: string, flags: Record<string, any>) {
               ])) === 'yes'
         }
         if (step === 6) {
+          requireModels(c, targets)
           await apply(plan(c, raw, targets, syncMcp ? 'both' : 'configure'))
           if (flags.dryRun) return
           const next = await menu(
@@ -451,11 +450,13 @@ export async function start(entry: string, flags: Record<string, any>) {
     if (op === 'probe') return diagnostics(id)
     if (op === 'install') {
       await confirm('Install globally?', ['npm install -g ' + packages[id]])
-      await external(() => install(id))
+      await external(() => install(id, true))
       detect(id, true)
       return
     }
+    if (op !== 'remove') await validate()
     if (op === 'model') await pick(id)
+    if (op !== 'remove') requireModels(c, [id])
     if (op === 'configure') {
       await installMissing([id])
       await credentialChoice([id])
@@ -684,6 +685,7 @@ export async function start(entry: string, flags: Record<string, any>) {
           c.favorites = result ? result.split(',') : []
           return apply(plan(c, raw))
         }
+        await validate()
         await pick(undefined, a === 'small')
         break
       }
@@ -724,6 +726,7 @@ export async function start(entry: string, flags: Record<string, any>) {
         quit = true
         return
     }
+    requireModels(c, c.tools)
     await apply(plan(c, raw, c.tools))
   }
   try {

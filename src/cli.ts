@@ -7,6 +7,8 @@ import {
   ids,
   toolId,
   base,
+  endpointOptions,
+  requireModels,
   choose,
   validModel,
   serverName,
@@ -39,6 +41,9 @@ const program = new Command()
   .addOption(new Option('--plan <plan>').choices(['current', 'api']))
   .addOption(new Option('--wire-api <api>').choices(['responses']))
   .option('--base-url <url>')
+  .option('--clear-base-url', 'Clear the custom endpoint and use the selected plan')
+  .option('--details', 'Include known context lengths in models')
+  .option('--allow-billable', 'Consent to one potentially billable probe')
   .option('--model <id>')
   .option('--small-model <id>')
   .option('--search <query>')
@@ -55,10 +60,10 @@ const program = new Command()
     [
       '',
       'Run without a command to open the dashboard.',
-      '  init | enter [tool] | status | doctor [--probe --tool <id>]',
+      '  init | enter [tool] | status | doctor [--probe --allow-billable --tool <id>]',
       '  lang show | lang set en|fa',
       '  auth [key | --key-stdin | --plan api | revoke | reload <tool>]',
-      '  models [--search text] | tools | install <tools...>',
+      '  models [--search text] | tools | install <tools...> | update <tools...>',
       '  configure [tools...] [--model id] | unconfigure <tools...> | launch <tool>',
       '  mcp list | add <name> --command cmd [--args JSON] | add <name> --url URL',
       '  mcp enable|disable|remove <name> | sync [--tool id]',
@@ -117,17 +122,13 @@ export async function main(argv = process.argv.slice(2)) {
       if (!interactive) throw Error('Interactive mode requires a terminal')
       await (await import('./ui.js')).start(page, f)
     }
-    const validate = async () => {
+    const validate = async (tools: Id[] = []) => {
       const r = await check(c)
       if (!r.ok) throw Error(r.message)
       if (!c.model) choose(c, catalogue(c)[0])
+      requireModels(c, tools)
     }
-    if (f.plan) {
-      c.plan = f.plan
-      c.baseUrlOverride = ''
-    }
-    if (f.baseUrl) c.baseUrlOverride = f.baseUrl
-    base(c)
+    endpointOptions(c, f)
     if (f.smallModel) c.smallModel = validModel(f.smallModel)
     if (f.saveInClaude) {
       if (envKey()) throw Error('Environment keys cannot be persisted')
@@ -141,6 +142,7 @@ export async function main(argv = process.argv.slice(2)) {
         if (interactive) return await screen(cmd === 'init' || !raw ? 'welcome' : 'home')
         if (!f.yes && process.stdin.isTTY)
           throw Error('Use an interactive terminal or pass --yes for unattended setup')
+        let piped: Id[] | undefined
         if (!f.yes && !process.stdin.isTTY) {
           const input = await lines()
           if (!input.length) throw Error('Run in a terminal, use --yes or pipe setup answers')
@@ -148,12 +150,12 @@ export async function main(argv = process.argv.slice(2)) {
           c.plan = input.shift() === '2' ? 'api' : 'current'
           if (!key(c)) c.apiKey = input.shift() || ''
           f.model = input.shift() || f.model
-          c.tools = (input.shift() || 'claude').split(/[,\s]+/).map(toolId)
+          piped = (input.shift() || 'claude').split(/[,\s]+/).map(toolId)
         }
         secret = key(c)
         if (f.model) choose(c, f.model)
-        if (!f.dryRun) await validate()
-        const tools = f.tool ? [one()] : c.tools.length ? c.tools : ['claude' as Id]
+        const tools = f.tool ? [one()] : (piped ?? (c.tools.length ? c.tools : ['claude' as Id]))
+        if (!f.dryRun) await validate(tools)
         return commit(plan(c, raw, tools, 'both'))
       }
       case 'lang':
@@ -173,8 +175,12 @@ export async function main(argv = process.argv.slice(2)) {
             ),
           )
         }
-        if (sub === 'reload') return commit(plan(c, raw, [toolId(name)]))
-        if (!sub && !f.keyStdin && !f.plan && !f.baseUrl) return await screen('key')
+        if (sub === 'reload') {
+          const tools = [toolId(name)]
+          if (!f.dryRun) await validate(tools)
+          return commit(plan(c, raw, tools))
+        }
+        if (!sub && !f.keyStdin && !f.plan && !f.baseUrl && !f.clearBaseUrl) return await screen('key')
         if (sub || f.keyStdin) {
           if (envKey()) throw Error('Unset the environment key before saving a different key')
           if (f.keyStdin && process.stdin.isTTY) throw Error('Pipe a key or use masked interactive auth')
@@ -182,7 +188,8 @@ export async function main(argv = process.argv.slice(2)) {
           if (!c.apiKey) throw Error('Empty key')
         }
         secret = key(c)
-        if (!f.dryRun && secret) await validate()
+        if (f.model) choose(c, f.model)
+        if (!f.dryRun && secret) await validate(c.tools)
         return commit(plan(c, raw, c.tools))
       }
       case 'status':
@@ -191,7 +198,14 @@ export async function main(argv = process.argv.slice(2)) {
         return out(ids.map((id) => inspect(c, id, !f.dryRun)))
       case 'models': {
         await validate()
-        return out(catalogue(c).filter((m) => m.toLowerCase().includes((f.search || '').toLowerCase())))
+        const models = catalogue(c).filter((m) =>
+          m.toLowerCase().includes((f.search || '').toLowerCase()),
+        )
+        return out(
+          f.details
+            ? models.map((id) => ({ id, context_length: c.cache?.context?.[id] ?? null }))
+            : models,
+        )
       }
       case 'configure':
       case 'unconfigure': {
@@ -202,15 +216,17 @@ export async function main(argv = process.argv.slice(2)) {
             if (!c.model) choose(c, f.model)
             for (const id of tools) choose(c, f.model, id)
           }
-          if (!c.model && !f.model && !f.dryRun) await validate()
+          if (!f.dryRun) await validate(tools)
         }
         return commit(plan(c, raw, tools, cmd === 'configure' ? 'configure' : 'remove'))
       }
+      case 'update':
       case 'install':
       case 'launch': {
-        const tools = cmd === 'install' ? selected() : [one()]
+        const tools = cmd === 'launch' ? [one()] : [...new Set(selected())]
         if (!tools.length) throw Error('Select a tool')
-        for (const id of tools) if (!f.dryRun) cmd === 'install' ? install(id) : launch(c, id)
+        for (const id of tools)
+          if (!f.dryRun) cmd === 'launch' ? launch(c, id) : install(id, cmd === 'update')
         return out({ dryRun: !!f.dryRun, action: cmd, tools })
       }
       case 'mcp': {
@@ -257,6 +273,9 @@ export async function main(argv = process.argv.slice(2)) {
       }
       case 'doctor': {
         if (f.probe && f.dryRun) return out({ dryRun: true, probe: toolId(f.tool || 'opencode') })
+        if (f.probe && !f.allowBillable)
+          throw Error('Inference may consume credit. Add --allow-billable to confirm.')
+        if (f.probe && f.model) choose(c, f.model, toolId(f.tool || 'opencode'))
         const r = await doctor(c, f.probe ? toolId(f.tool || 'opencode') : undefined)
         if (!r.ok) process.exitCode = 1
         return out(r)

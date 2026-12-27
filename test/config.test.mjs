@@ -48,9 +48,12 @@ test('catalogue and protocol checks distinguish real payloads from error pages',
   )
   assert.deepEqual(cfg.cache.models, ['gcat-x', 'foo'])
   assert.equal((await check(cfg, 'codex', call({ choices: [{}] }))).ok, false)
-  assert.equal((await check(cfg, 'codex', call({ output: [{}] }))).ok, true)
-  assert.equal((await check(cfg, 'claude', call({ content: [{}] }))).ok, true)
-  assert.equal((await check(cfg, 'opencode', call({ choices: [{}] }))).ok, true)
+  assert.equal((await check(cfg, 'codex', call({ output: [{}] }))).ok, false)
+  assert.equal((await check(cfg, 'claude', call({ content: [{ type: 'text', text: 'ok' }] }))).ok, true)
+  assert.equal(
+    (await check(cfg, 'opencode', call({ choices: [{ message: { content: 'ok' } }] }))).ok,
+    true,
+  )
 })
 test('environment key does not replace a saved key', () => {
   const cfg = { ...c, apiKey: 'stored' }

@@ -4,6 +4,8 @@ import {
   mkdtempSync,
   readFileSync,
   writeFileSync,
+  statSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   rmSync,
@@ -16,7 +18,7 @@ import { parse } from 'smol-toml'
 import { ids, load, choose } from '../dist/config.js'
 import { configPath, read, listBackups, documentValue } from '../dist/storage.js'
 import { plan, backup } from '../dist/service.js'
-import { paths, status, discovered } from '../dist/tools.js'
+import { paths, status, discovered, install, safeEnv } from '../dist/tools.js'
 const root = mkdtempSync(join(tmpdir(), 'gcat-test-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 let h, c
@@ -168,4 +170,77 @@ test('help, version, status and invalid flags', () => {
   assert.match(cli('-v').stdout, /1\.0/)
   assert.ok(!cli('status', '--json').stdout.includes('ephemeral-secret'))
   assert.notEqual(cli('configure', 'codex', '--wire-api', 'chat').status, 0)
+})
+
+test('provider-level JSONC, TOML and comments survive repeat configure and disconnect', () => {
+  put(
+    paths('codex'),
+    '[model_providers.gcat]\n# retain tuning\nrequest_max_retries = 2\n[other]\nactive = true\n',
+  )
+  put(
+    paths('opencode'),
+    '{"providers":{"gcat":{"settings":{"timeout":7000}, "models":{"custom":{"name":"keep"}}}}}',
+  )
+  c.plan = 'api'
+  const tools = ['codex', 'opencode', 'claude', 'crush', 'droid']
+  const report = plan(c, null, tools).commit()
+  const current = load()
+  assert.deepEqual(plan(current.cfg, current.raw, tools).commit().files, [])
+  for (const id of tools) assert.equal(status(current.cfg, id), 'Configured')
+  const base = 'https://api.gcat.ir'
+  assert.equal(doc('claude').env.ANTHROPIC_BASE_URL, base)
+  assert.equal(doc('codex').model_providers.gcat.base_url, base + '/v1')
+  assert.equal(doc('opencode').providers.gcat.settings.baseURL, base + '/v1')
+  assert.equal(doc('crush').providers.gcat.base_url, base + '/v1')
+  assert.equal(doc('droid').customModels[0].baseUrl, base + '/v1')
+  assert.equal(doc('droid').customModels[0].apiKey, '$' + '{GCAT_API_KEY}')
+  if (process.platform !== 'win32')
+    for (const file of [...report.files, join(h, 'helper', 'backups', report.backup + '.json')])
+      assert.equal(statSync(file).mode & 0o777, 0o600)
+  plan(current.cfg, current.raw, tools, 'remove').commit()
+  assert.ok(read(paths('codex')).includes('# retain tuning'))
+  assert.equal(doc('codex').model_providers.gcat.request_max_retries, 2)
+  assert.equal(doc('codex').model_providers.gcat.env_key, undefined)
+  assert.deepEqual(doc('opencode').providers.gcat, {
+    settings: { timeout: 7000 },
+    models: { custom: { name: 'keep' } },
+  })
+})
+test('absolute platform paths, spaces and explicit config files are honored', () => {
+  const dir = join(h, 'my documents & settings')
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: dir, CODEX_HOME: dir, XDG_CONFIG_HOME: dir })
+  assert.equal(paths('claude'), join(dir, 'settings.json'))
+  assert.equal(paths('codex'), join(dir, 'config.toml'))
+  assert.equal(paths('crush'), join(dir, 'crush', 'crush.json'))
+  assert.equal(paths('opencode'), join(dir, 'opencode', 'opencode.json'))
+  assert.equal(paths('droid'), join(h, '.factory', 'settings.json'))
+  process.env.OPENCODE_CONFIG = join(dir, 'my settings.jsonc')
+  assert.equal(paths('opencode'), process.env.OPENCODE_CONFIG)
+  c.baseUrlOverride = 'https://example.net/gateway/v1/'
+  plan(c, null, ids).commit()
+  assert.equal(doc('claude').env.ANTHROPIC_BASE_URL, 'https://example.net/gateway')
+  assert.equal(doc('codex').model_providers.gcat.base_url, 'https://example.net/gateway/v1')
+})
+test('install skips an existing client without invoking it or npm', () => {
+  put(join(h, process.platform === 'win32' ? 'codex.cmd' : 'codex'), '')
+  if (process.platform !== 'win32') chmodSync(join(h, 'codex'), 0o700)
+  install('codex')
+  install('codex')
+  assert.equal(safeEnv().GCAT_API_KEY, undefined)
+})
+test('unmanaged credentials never enter the helper ownership registry', () => {
+  put(paths('claude'), '{"env":{"ANTHROPIC_AUTH_TOKEN":"unrelated-secret"}}')
+  assert.throws(() => plan(c, null, ['claude']).commit(false, true), /Existing credential/)
+  assert.equal(read(configPath()), null)
+  assert.equal(doc('claude').env.ANTHROPIC_AUTH_TOKEN, 'unrelated-secret')
+})
+
+test('provider changes refuse to forward custom credentials or headers', () => {
+  put(paths('claude'), '{"env":{"ANTHROPIC_API_KEY":"other-key"}}')
+  put(paths('codex'), '[model_providers.gcat]\nhttp_headers = {Authorization="other-key"}\n')
+  for (const id of ['claude', 'codex']) {
+    assert.throws(() => plan(c, null, [id]).commit(false, true), /conflicting credentials/)
+    assert.equal(read(configPath()), null)
+    assert.ok(read(paths(id)).includes('other-key'))
+  }
 })

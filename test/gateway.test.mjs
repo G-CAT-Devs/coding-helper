@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 test('CLI validates credentials and probes the selected protocol against a local gateway', async (t) => {
-  const h = mkdtempSync(join(tmpdir(), 'helper-gateway-'))
+  const h = mkdtempSync(join(tmpdir(), 'helper gateway '))
   const urls = []
   const server = createServer((req, res) => {
     urls.push(req.url)
@@ -17,12 +17,26 @@ test('CLI validates credentials and probes the selected protocol against a local
       res.end('{}')
       return
     }
+    if (req.url === '/v1/responses') {
+      let body = ''
+      req.on('data', (chunk) => (body += chunk))
+      req.on('end', () => {
+        assert.equal(JSON.parse(body).stream, true)
+        assert.equal(req.headers.accept, 'text/event-stream')
+        res.setHeader('content-type', 'text/event-stream')
+        res.write('event: response.completed\r\ndata: {"type":"response.comp')
+        res.end('leted","response":{"status":"completed","id":"r","output":[{}]}}\r\n\r\n')
+      })
+      return
+    }
     res.end(
-      JSON.stringify(
-        req.url === '/v1/responses'
-          ? { output: [{}] }
-          : { data: [{ id: 'sample' }, { id: 'gcat-test' }] },
-      ),
+      JSON.stringify({
+        data: [
+          { id: 'sample' },
+          { id: 'gcat-test', context_length: 8192 },
+          { id: 'denied', available: false },
+        ],
+      }),
     )
   })
   t.after(() => {
@@ -34,6 +48,12 @@ test('CLI validates credentials and probes the selected protocol against a local
   const env = {
     ...process.env,
     PATH: h,
+    CODEX_HOME: join(h, 'codex home'),
+    XDG_CONFIG_HOME: join(h, 'xdg'),
+    OPENCODE_CONFIG: '',
+    OPENCODE_CONFIG_DIR: '',
+    CLAUDE_CONFIG_DIR: join(h, 'claude'),
+    CRUSH_GLOBAL_CONFIG: join(h, 'crush'),
     HOME: h,
     USERPROFILE: h,
     GCAT_HELPER_HOME: h,
@@ -57,7 +77,13 @@ test('CLI validates credentials and probes the selected protocol against a local
   assert.ok(!saved.includes('temporary-only'))
   assert.equal(JSON.parse(saved).model, 'gcat-test')
   assert.deepEqual((await cli('models', '--search', 'gcat')).data, ['gcat-test'])
-  assert.equal((await cli('doctor', '--tool', 'codex', '--probe')).data.ok, true)
+  assert.equal((await cli('doctor', '--tool', 'codex', '--probe')).code, 1)
+  assert.equal((await cli('configure', 'codex', '--model', 'denied')).code, 1)
+  assert.equal((await cli('configure', 'crush', '--small-model', 'unknown')).code, 1)
+  assert.equal((await cli('models', '--details')).data[0].context_length, 8192)
+  assert.equal((await cli('models', '--plan', 'api')).code, 0)
+  assert.ok(urls.every((u) => u === '/v1/models'))
+  assert.equal((await cli('doctor', '--tool', 'codex', '--probe', '--allow-billable')).data.ok, true)
   assert.equal(urls.at(-1), '/v1/responses')
   env.GCAT_API_KEY = 'other'
   assert.equal((await cli('models')).code, 1)
