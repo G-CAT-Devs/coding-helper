@@ -26,7 +26,7 @@ Get a key at [G-CAT Panel](https://panel.gcat.ir). Prefer masked `gcat-helper au
 
 The helper reads `GCAT_API_KEY`, then `GCAT_KEY`, then the saved key. An environment override is never copied into settings. Interactive key entry saves plaintext in `~/.gcat-helper/config.json` after approval. Keep the helper directory private. It also holds the catalogue, managed settings, prior values and backups, which can include older credentials. Files are created with mode 0600 on POSIX. Windows uses inherited filesystem permissions. `GCAT_HELPER_HOME` relocates helper data only.
 
-Use `gcat-helper launch <tool>` to provide the saved key just to the child process. For standalone launches, set the relevant variable in the tool's environment. Claude can also store a plaintext copy with explicit approval or `--save-in-claude`.
+Use `gcat-helper launch <tool>` to provide the saved key to the child process. For standalone launches, set the relevant variable in the tool's environment. Claude can also store a plaintext copy with explicit approval or `--save-in-claude`.
 
 | ID | Client | Standalone variable | Protocol |
 |---|---|---|---|
@@ -37,6 +37,14 @@ Use `gcat-helper launch <tool>` to provide the saved key just to the child proce
 | droid | Factory Droid | GCAT_API_KEY | Chat Completions |
 
 Factory may require its own sign-in. Choose **G-CAT (managed)** in its model selector. A configured file or successful model listing does not prove inference access. Use `doctor --probe --allow-billable --tool <id>` to send a small, potentially billable test. If the catalogue succeeds and inference returns 401, check account entitlements and gateway key synchronization.
+
+### OpenCode asks for the key again
+
+Saving a key in the helper does not set `GCAT_API_KEY` in your shell. Run `gcat-helper launch opencode` to use the saved key without making another copy. With detected OpenCode 2.6 and later 2.x versions the launcher uses [a private server](https://opencode.ai/docs/cli/#background-service) so a running service cannot reuse an old environment.
+
+To run `opencode` directly, choose **OpenCode → Apply or refresh → Use saved key for direct opencode launches** or run `gcat-helper configure opencode --save-in-opencode`. This requires a helper-saved key and no environment override. It creates a plaintext copy in `~/.gcat-helper/opencode.key` and puts a [file reference](https://opencode.ai/docs/config/#files) in the provider settings. Keep the helper directory private. Reopen OpenCode and select a G-CAT model. You can skip `/connect`. A file reference may not appear in `opencode auth list`. An existing OpenCode login or server environment can take priority.
+
+Changing the key through `gcat-helper auth` refreshes the copy. To remove it and keep the provider, run `gcat-helper configure opencode --no-save-in-opencode`. Reconfiguring OpenCode with an environment key also returns to environment mode. To remove the provider and copy together, use `gcat-helper unconfigure opencode`. Independent OpenCode logins are untouched.
 
 ## Commands
 
@@ -65,7 +73,7 @@ Install skips clients already on PATH. Use `update` for current npm packages and
 
 Use `configure --model` for tool overrides. Choose global defaults and favorites under Models. For unattended setup, supply `GCAT_API_KEY` and use `--yes --tool codex`. Without a selection unattended setup uses previously configured tools or Claude Code. The original piped setup accepts one answer per line for language, plan, key if needed, model and comma-separated tools.
 
-Use `--dry-run` to preview file changes. Conflicts require a separate confirmation or `--force`. Malformed files are rejected. Each applied transaction gets a backup ID. Restoring it replaces affected files and may reinstate credentials. `auth revoke` forgets the local key and disconnects managed Claude settings. It cannot revoke a server-side credential or erase previous backups.
+Use `--dry-run` to preview file changes. Conflicts require a separate confirmation or `--force`. Malformed files are rejected. Each applied transaction gets a backup ID. Restoring it replaces affected files and may reinstate credentials. `auth revoke` forgets the local key, disconnects managed Claude settings and removes the managed OpenCode provider if it uses the private key file. It cannot revoke a server-side credential or erase previous backups.
 
 ## MCP and Claude plugins
 

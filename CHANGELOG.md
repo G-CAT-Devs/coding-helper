@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Let OpenCode v1 and v2 use a private key file for direct launches after explicit consent. Include rotation, removal and rollback in the existing configuration transaction. Use a private server for helper launches on detected OpenCode 2.6+ in the 2.x series.
+
 ## 1.0.1 (2026-12-27)
 
 - Identify the canonical API and preserve custom URLs until explicitly cleared. Retain the compatibility default during validation.

@@ -32,10 +32,16 @@ export type Config = {
   serverOverrides: Partial<Record<Id, Record<string, boolean>>>
   managed: Record<string, Owner>
   embedded: Id[]
+  openCodeKeyHash?: string
   cache?: { base: string; models: string[]; date: string; context?: Record<string, number> }
 }
 export const envKey = () => process.env.GCAT_API_KEY || process.env.GCAT_KEY || ''
 export const key = (c: Config) => envKey() || c.apiKey
+export function setSavedKeyAccess(c: Config, id: 'claude' | 'opencode', save: boolean) {
+  if (save && envKey()) throw Error('Environment keys cannot be persisted')
+  if (save && !c.embedded.includes(id)) c.embedded.push(id)
+  if (!save) c.embedded = c.embedded.filter((t) => t !== id)
+}
 export const masked = (c: Config) =>
   key(c) ? '•••••••• (' + (envKey() ? 'environment' : 'saved') + ')' : 'Not set'
 export function clean(s: string, secret = '') {

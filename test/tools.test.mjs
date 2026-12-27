@@ -12,13 +12,13 @@ import {
   readdirSync,
 } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
-import { join, dirname } from 'node:path'
+import { join, dirname, sep } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { parse } from 'smol-toml'
 import { ids, load, choose } from '../dist/config.js'
 import { configPath, read, listBackups, documentValue } from '../dist/storage.js'
-import { plan, backup } from '../dist/service.js'
-import { paths, status, discovered, install, safeEnv } from '../dist/tools.js'
+import { plan, backup, revoke, inspect } from '../dist/service.js'
+import { paths, status, discovered, install, safeEnv, openCodeKeyPath } from '../dist/tools.js'
 const root = mkdtempSync(join(tmpdir(), 'gcat-test-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 let h, c
@@ -243,4 +243,117 @@ test('provider changes refuse to forward custom credentials or headers', () => {
     assert.equal(read(configPath()), null)
     assert.ok(read(paths(id)).includes('other-key'))
   }
+})
+
+for (const v2 of [false, true]) {
+  test('OpenCode v' + (v2 ? 2 : 1) + ' saved key opt-in, rotation, rollback and removal', () => {
+    delete process.env.GCAT_API_KEY
+    process.env.GCAT_HELPER_HOME = join(h, 'helper with spaces')
+    const root = v2 ? 'providers' : 'provider'
+    const settings = v2 ? 'settings' : 'options'
+    const options = () => doc('opencode')[root].gcat[settings]
+    const original = { [root]: { gcat: { [settings]: { timeout: 5000 } } } }
+    put(paths('opencode'), JSON.stringify(original))
+    const file = openCodeKeyPath()
+    c.apiKey = 'fixture-original'
+    c.embedded = ['claude']
+    plan(c, null, ['claude', 'opencode']).commit()
+    assert.equal(read(file), null)
+    assert.equal(options().apiKey, v2 ? undefined : '{env:GCAT_API_KEY}')
+    assert.match(inspect(c, 'opencode').credential, /launch opencode/)
+    const current = load()
+    current.cfg.embedded.push('opencode')
+    const first = plan(current.cfg, current.raw, ['opencode'])
+    assert.ok(!JSON.stringify(first.commit(true)).includes(c.apiKey))
+    assert.equal(read(file), null)
+    const { backup: id } = first.commit()
+    assert.equal(read(file), c.apiKey)
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
+    assert.equal(options().apiKey, '{file:' + file.split(sep).join('/') + '}')
+    assert.equal(options().timeout, 5000)
+    assert.ok(!read(paths('opencode')).includes(c.apiKey))
+    const saved = load()
+    assert.equal(status(saved.cfg, 'opencode'), 'Configured')
+    assert.deepEqual(plan(saved.cfg, saved.raw, ['opencode']).commit().files, [])
+    saved.cfg.apiKey = 'fixture-rotated'
+    assert.throws(() => plan(saved.cfg, saved.raw, ['claude']), /Include OpenCode/)
+    const rotation = plan(saved.cfg, saved.raw, saved.cfg.tools).commit()
+    assert.equal(read(file), 'fixture-rotated')
+    assert.equal(doc('claude').env.ANTHROPIC_AUTH_TOKEN, 'fixture-rotated')
+    backup(rotation.backup).commit()
+    assert.equal(read(file), c.apiKey)
+    backup(id).commit()
+    assert.equal(read(file), null)
+    assert.equal(options().apiKey, v2 ? undefined : '{env:GCAT_API_KEY}')
+    plan(current.cfg, current.raw, ['opencode']).commit()
+    const again = load()
+    const removal = plan(again.cfg, again.raw, ['opencode'], 'remove').commit()
+    assert.equal(read(file), null)
+    assert.equal(load().cfg.openCodeKeyHash, undefined)
+    assert.deepEqual(doc('opencode'), original)
+    assert.deepEqual(load().cfg.embedded, ['claude'])
+    backup(removal.backup).commit()
+    const restored = load()
+    revoke(restored.cfg, restored.raw).commit()
+    assert.equal(read(file), null)
+    assert.equal(load().cfg.apiKey, '')
+    assert.deepEqual(doc('opencode'), original)
+  })
+}
+
+test('OpenCode refuses conflicting credentials and changes to the private file even with force', () => {
+  delete process.env.GCAT_API_KEY
+  c.apiKey = 'fixture-private'
+  c.embedded = ['opencode']
+  const apply = () => plan(c, null, ['opencode']).commit(false, true)
+  const file = openCodeKeyPath()
+  for (const gcat of [
+    { settings: { apiKey: 'existing' } },
+    { headers: { Authorization: 'existing' } },
+  ]) {
+    put(paths('opencode'), JSON.stringify({ providers: { gcat } }))
+    assert.throws(apply, /conflicting credentials/)
+    assert.equal(read(file), null)
+  }
+  put(paths('opencode'), '{}')
+  put(file, 'existing')
+  assert.throws(apply, /Unmanaged/)
+  assert.equal(read(file), 'existing')
+  rmSync(file)
+  apply()
+  const saved = load()
+  put(file, 'external')
+  assert.equal(status(saved.cfg, 'opencode'), 'Changed externally')
+  assert.throws(() => plan(saved.cfg, saved.raw, ['opencode'], 'remove').commit(false, true), /changed/)
+  assert.equal(read(file), 'external')
+})
+
+test('launcher gives OpenCode 2.6 a private server and the saved key only in its environment', () => {
+  delete process.env.GCAT_API_KEY
+  c.apiKey = 'fixture-private'
+  put(join(h, 'node_modules', '@opencode', 'cli', 'package.json'), '{"version":"2.6.7"}')
+  if (process.platform === 'win32') {
+    put(
+      join(h, 'opencode.cmd'),
+      [
+        '@echo off',
+        'if not "%GCAT_API_KEY%"=="fixture-private" exit /b 1',
+        'if not "%~1"=="--standalone" exit /b 2',
+        'if not "%~2"=="" exit /b 3',
+        'echo launched',
+      ].join('\r\n'),
+    )
+  } else {
+    put(
+      join(h, 'opencode'),
+      '#!/bin/sh\n[ "$GCAT_API_KEY" = fixture-private ] && [ "$*" = --standalone ] && echo launched\n',
+    )
+    chmodSync(join(h, 'opencode'), 0o700)
+  }
+  plan(c, null, ['opencode']).commit()
+  const result = cli('launch', 'opencode')
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /launched/)
+  assert.ok(!(result.stdout + result.stderr).includes(c.apiKey))
+  assert.equal(read(openCodeKeyPath()), null)
 })

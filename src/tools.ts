@@ -1,5 +1,5 @@
 import spawn from 'cross-spawn'
-import { join, resolve, delimiter, dirname, isAbsolute } from 'node:path'
+import { join, resolve, delimiter, dirname, isAbsolute, sep } from 'node:path'
 import { homedir } from 'node:os'
 import { existsSync, statSync, readFileSync, accessSync, constants } from 'node:fs'
 import {
@@ -15,7 +15,17 @@ import {
   type Id,
   type Server,
 } from './config.js'
-import { Transaction, at, edit, read, hash, documentValue, configPath, type Key } from './storage.js'
+import {
+  Transaction,
+  at,
+  edit,
+  read,
+  hash,
+  documentValue,
+  configPath,
+  home,
+  type Key,
+} from './storage.js'
 
 export const labels = {
   claude: 'Claude Code',
@@ -63,7 +73,33 @@ export function paths(id: Id, mcp = false) {
     }
   }
 }
-export const allowed = () => [configPath(), ...ids.flatMap((id) => [paths(id), paths(id, true)])]
+export const openCodeKeyPath = () => join(home(), 'opencode.key')
+export const allowed = () => [
+  configPath(),
+  openCodeKeyPath(),
+  ...ids.flatMap((id) => [paths(id), paths(id, true)]),
+]
+function openCodeReference() {
+  const file = openCodeKeyPath().split(sep).join('/')
+  if (/[{}\\\r\n]/.test(file))
+    throw Error('Use a simpler helper directory or launch OpenCode with GCAT_API_KEY.')
+  return '{file:' + file + '}'
+}
+function syncOpenCodeKey(tx: Transaction, c: Config, remove: boolean) {
+  const save = !remove && c.embedded.includes('opencode') && !envKey()
+  if (!save && !c.openCodeKeyHash) return
+  const file = openCodeKeyPath()
+  const current = tx.get(file)
+  if (current !== null && hash(current) !== c.openCodeKeyHash)
+    throw Error('Unmanaged or changed OpenCode key file. Move it aside before retrying: ' + file)
+  const next = save ? c.apiKey : null
+  if (next !== current) {
+    tx.put(file, next, current)
+    tx.fields.push('OpenCode private key file ' + (save ? '(set)' : '(remove)'))
+  }
+  if (save) c.openCodeKeyHash = hash(next)
+  else delete c.openCodeKeyHash
+}
 export function safeEnv() {
   const env = { ...process.env }
   for (const name of [
@@ -96,7 +132,10 @@ export function launch(c: Config, id: Id) {
   const state = status(c, id)
   if (state !== 'Configured')
     throw Error('Refresh ' + labels[id] + ' configuration before launch: ' + state)
-  run(id, [], { ...safeEnv(), [credentials[id]]: key(c) })
+  // A shared OpenCode server may have started before the launcher supplied the key.
+  const [major, minor] = id === 'opencode' ? detect(id).split('.').map(Number) : []
+  const privateServer = major === 2 && minor >= 6
+  run(id, privateServer ? ['--standalone'] : [], { ...safeEnv(), [credentials[id]]: key(c) })
 }
 const versions = new Map<Id, string>()
 export function detect(id: Id, refresh = false) {
@@ -166,6 +205,7 @@ function fields(id: Id, c: Config, obj: any): Field[] {
       ]
     case 'opencode': {
       const v2 = modern(obj)
+      const ref = secret ? openCodeReference() : undefined
       return [
         [
           [v2 ? 'providers' : 'provider', 'gcat'],
@@ -174,13 +214,13 @@ function fields(id: Id, c: Config, obj: any): Field[] {
                 name: 'G-CAT',
                 package: '@opencode/ai/providers/openai-compatible',
                 env: ['GCAT_API_KEY'],
-                settings: { baseURL: url },
+                settings: { baseURL: url, ...(ref ? { apiKey: ref } : {}) },
                 models,
               }
             : {
                 name: 'G-CAT',
                 npm: '@ai-sdk/openai-compatible',
-                options: { baseURL: url, apiKey: '{env:GCAT_API_KEY}' },
+                options: { baseURL: url, apiKey: ref ?? '{env:GCAT_API_KEY}' },
                 models,
               },
         ],
@@ -321,7 +361,11 @@ export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
       (id === 'codex' &&
         (provider?.experimental_bearer_token || provider?.http_headers || provider?.env_http_headers)) ||
       (id === 'opencode' &&
-        (obj.providers?.gcat?.settings?.apiKey || obj.providers?.gcat?.settings?.headers)) ||
+        (obj.providers?.gcat?.headers ||
+          obj.providers?.gcat?.settings?.headers ||
+          obj.provider?.gcat?.options?.headers ||
+          (obj.providers?.gcat?.settings?.apiKey !== undefined &&
+            (!c.openCodeKeyHash || obj.providers.gcat.settings.apiKey !== openCodeReference())))) ||
       (id === 'crush' && obj.providers?.gcat?.extra_headers)
     )
       throw Error('Review conflicting credentials or headers in ' + file + ' before changing providers.')
@@ -369,6 +413,7 @@ export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
     for (const path of keys)
       if (at(obj, path) !== undefined) tx.put(file, edit(file, tx.get(file), path, undefined))
   }
+  if (id === 'opencode') syncOpenCodeKey(tx, c, remove)
   update(tx, c, id, file, 'tool', remove ? [] : fields(id, c, obj), remove)
   if (remove) {
     c.tools = c.tools.filter((t) => t !== id)
@@ -384,6 +429,10 @@ export function status(c: Config, id: Id) {
     if (!tracked.length) return 'Legacy · review'
     if (tracked.some(([, o]) => o.file !== file || hash(at(obj, o.path)) !== o.expected))
       return 'Changed externally'
+    if (id === 'opencode' && c.embedded.includes(id)) {
+      if (hash(read(openCodeKeyPath())) !== c.openCodeKeyHash) return 'Changed externally'
+      if (hash(key(c)) !== c.openCodeKeyHash) return 'Refresh needed'
+    }
     function matches(p: Key, v: unknown): boolean {
       if (v && typeof v === 'object' && !Array.isArray(v))
         return Object.entries(v).every(([k, child]) => matches([...p, k], child))

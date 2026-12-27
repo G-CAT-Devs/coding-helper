@@ -4,6 +4,7 @@ import {
   load,
   key,
   envKey,
+  setSavedKeyAccess,
   ids,
   toolId,
   base,
@@ -31,6 +32,7 @@ import {
   status,
   credentials,
   paths,
+  openCodeKeyPath,
 } from './tools.js'
 import { plan, backup, doctor, inspect, inventory, revoke } from './service.js'
 import { listBackups, Transaction } from './storage.js'
@@ -326,18 +328,36 @@ export async function start(entry: string, flags: Record<string, any>) {
     }
   }
   async function credentialChoice(targets: Id[]) {
-    if (!targets.includes('claude')) return
-    c.embedded = []
     if (envKey()) return
-    const storage = await menu(
-      t('Claude Code credentials', 'ذخیره کلید'),
-      [
-        ['env', t('Use environment or helper launcher', 'استفاده از متغیر محیطی یا اجرای دستیار')],
-        ['save', t('Save key in Claude Code too', 'ذخیره کلید در تنظیمات کلود')],
-      ],
-      ['ANTHROPIC_AUTH_TOKEN', paths('claude'), '⚠ Saving here copies the key as plain text.'],
-    )
-    if (storage === 'save') c.embedded = ['claude']
+    for (const id of ['claude', 'opencode'] as const) {
+      if (!targets.includes(id)) continue
+      const isOpenCode = id === 'opencode'
+      const storage = await menu(
+        isOpenCode
+          ? t('OpenCode credentials', 'کلید اوپن‌کد')
+          : t('Claude Code credentials', 'ذخیره کلید'),
+        [
+          ['env', t('Use environment or helper launcher', 'استفاده از متغیر محیطی یا اجرای دستیار')],
+          [
+            'save',
+            isOpenCode
+              ? t(
+                  'Use saved key for direct opencode launches',
+                  'استفاده از کلید ذخیره‌شده برای اجرای مستقیم',
+                )
+              : t('Save key in Claude Code too', 'ذخیره کلید در تنظیمات کلود'),
+          ],
+        ],
+        [
+          credentials[id] + ' / gcat-helper launch ' + id,
+          t('Saving creates a plaintext key copy.', 'یک نسخهٔ متنی از کلید ذخیره می‌شود.'),
+          isOpenCode ? openCodeKeyPath() : paths(id),
+        ],
+        false,
+        c.embedded.includes(id) ? 'save' : 'env',
+      )
+      setSavedKeyAccess(c, id, storage === 'save')
+    }
   }
   async function setup() {
     let targets: Id[] = c.tools.length ? [...c.tools] : ['claude']
@@ -642,17 +662,8 @@ export async function start(entry: string, flags: Record<string, any>) {
           [base(c), masked(c)],
         )
         if (a === 'revoke') {
-          revoke(c)
           live = ''
-          return apply(
-            plan(
-              c,
-              raw,
-              c.tools.filter((t) => t === 'claude'),
-              'remove',
-            ),
-            'Forget key · disconnect Claude Code',
-          )
+          return apply(revoke(c, raw), 'Forget key and disconnect tools using saved copies')
         }
         if (a === 'endpoint') {
           await endpoint()

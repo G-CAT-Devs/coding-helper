@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 test('CLI validates credentials and probes the selected protocol against a local gateway', async (t) => {
@@ -64,6 +64,7 @@ test('CLI validates credentials and probes the selected protocol against a local
   }
   const cli = async (...args) => {
     const child = spawn(process.execPath, ['bin/gcat-helper.mjs', ...args, '--json'], { env })
+    child.stdin.end(args.includes('--key-stdin') ? 'temporary-only\n' : '')
     let output = ''
     for (const stream of [child.stdout, child.stderr])
       stream.on('data', (chunk) => {
@@ -96,4 +97,21 @@ test('CLI validates credentials and probes the selected protocol against a local
   env.GCAT_API_KEY = 'other'
   assert.equal((await cli('models')).code, 1)
   assert.equal(readFileSync(join(h, 'config.json'), 'utf8'), saved)
+  const file = join(h, 'opencode.key')
+  const configure = (...flags) => cli('configure', 'opencode', ...flags)
+  assert.match((await configure('--save-in-opencode')).data.error, /Environment keys/)
+  assert.equal(existsSync(file), false)
+  env.GCAT_API_KEY = ''
+  assert.equal((await cli('auth', '--key-stdin')).code, 0)
+  assert.equal((await configure()).code, 0)
+  assert.equal((await configure('--save-in-opencode', '--dry-run')).code, 0)
+  assert.equal(existsSync(file), false)
+  assert.equal((await configure('--save-in-opencode')).code, 0)
+  assert.equal(readFileSync(file, 'utf8'), 'temporary-only')
+  assert.deepEqual((await configure()).data.files, [])
+  assert.equal((await configure('--no-save-in-opencode')).code, 0)
+  assert.equal(existsSync(file), false)
+  assert.equal((await configure('--save-in-opencode')).code, 0)
+  assert.equal((await cli('auth', 'revoke')).code, 0)
+  assert.equal(existsSync(file), false)
 })
