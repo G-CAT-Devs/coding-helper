@@ -1,6 +1,6 @@
 # Engineering audit for #1
 
-Reviewed the published 1.0.0 gitHead 844423c against the proposed 1.0.1-rc.1. The repository has an npm entry point with two bin names, no separate platform installer and no AGENTS.md. CI built and tested source, but did not install its distribution. The [publish workflow](https://github.com/G-CAT-Devs/coding-helper/actions/runs/51994089527) succeeded. Publishing remains **NO-GO** until review, matrix results and live protocol qualification.
+Reviewed the published 1.0.0 gitHead 844423c against the proposed 1.0.1-rc.1. The repository has an npm entry point with two bin names, no separate platform installer and no AGENTS.md. CI built and tested source, but did not install its distribution. The [publish workflow](https://github.com/G-CAT-Devs/coding-helper/actions/runs/51994089527) succeeded. The original audit recommended **NO-GO** pending review, matrix results and live protocol qualification. The maintainer subsequently authorized 1.0.1 with the compatibility default unchanged. Live protocol qualification remains outstanding. The release tag is independent of PR review and merge.
 
 ## Client compatibility
 

@@ -8,6 +8,6 @@
 
 ## Local upgrade and recovery
 
-Install the reviewed artifact with `npm install -g ./g-cat-coding-helper-1.0.1-rc.1.tgz` or use a temporary npm prefix. Inspect `status`, run `models --details` and preview `configure <tool> --dry-run` before applying. Record the backup ID. Unconfigure removes managed tool fields. Disable managed MCP servers separately.
+Install the reviewed artifact with `npm install -g ./g-cat-coding-helper-1.0.1.tgz` or use a temporary npm prefix. Inspect `status`, run `models --details` and preview `configure <tool> --dry-run` before applying. Record the backup ID. Unconfigure removes managed tool fields. Disable managed MCP servers separately.
 
 To undo a transaction, preview `gcat-helper backup restore <id> --dry-run` and rerun with `--yes` after inspecting affected paths. Restore in reverse order. Protect backups like keys. They can reinstate older credentials and overwrite later edits. To revert the npm CLI use `npm install -g @g-cat/coding-helper@1.0.0` only if necessary, taking account of that version's vulnerable dependency. Rollback does not change installed clients, plugins, shell variables or server keys.

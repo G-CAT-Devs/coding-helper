@@ -50,7 +50,7 @@
     "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters && prettier --check --end-of-line auto --single-quote --no-semi --print-width 105 src test scripts"
   },
   "type": "module",
-  "version": "1.0.1-rc.1",
+  "version": "1.0.1",
   "dependencies": {
     "arabic-persian-reshaper": "1.0.1",
     "bidi-js": "1.0.3",
