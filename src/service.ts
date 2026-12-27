@@ -11,7 +11,7 @@ import {
   type Config,
   type Id,
 } from './config.js'
-import { Transaction, restore } from './storage.js'
+import { Transaction, restore, hash } from './storage.js'
 import {
   allowed,
   configure,
@@ -32,7 +32,7 @@ export function plan(
   only?: string,
 ) {
   const next = structuredClone(c)
-  if (envKey() && tools.includes('claude') && operation !== 'sync') next.embedded = []
+  if (envKey() && operation !== 'sync') next.embedded = next.embedded.filter((t) => !tools.includes(t))
   const tx = new Transaction()
   if (tools.length && ['configure', 'both'].includes(operation) && !key(next))
     throw Error('API key required. Open Account or set GCAT_API_KEY.')
@@ -40,6 +40,10 @@ export function plan(
     if (operation !== 'sync') configure(tx, next, id, operation === 'remove')
     if (operation === 'sync' || operation === 'both') sync(tx, next, id, only)
   }
+  if (next.openCodeKeyHash && next.openCodeKeyHash !== hash(next.apiKey))
+    throw Error(
+      'Include OpenCode in setup or change the saved key through Account to refresh its key file.',
+    )
   return save(tx, next, raw)
 }
 export function backup(id: string) {
@@ -65,7 +69,14 @@ export function inspect(c: Config, id: Id, refresh = false) {
     configuration: status(c, id),
     model: modelFor(c, id),
     path: paths(id),
-    credential: c.embedded.includes(id) && !envKey() ? 'Saved in tool' : credentials[id],
+    credential:
+      c.embedded.includes(id) && !envKey()
+        ? id === 'opencode'
+          ? 'Private helper key file'
+          : 'Saved in tool'
+        : id === 'opencode' && !process.env.GCAT_API_KEY
+          ? 'Set GCAT_API_KEY or use gcat-helper launch opencode'
+          : credentials[id],
   }
 }
 export async function doctor(c: Config, probe?: Id) {
@@ -110,8 +121,10 @@ export function inventory(c: Config) {
     found,
   }
 }
-export function revoke(c: Config) {
+export function revoke(c: Config, raw: string | null) {
+  const targets = c.tools.filter((id) => id === 'claude' || (id === 'opencode' && c.openCodeKeyHash))
   c.apiKey = ''
   c.embedded = []
   delete c.cache
+  return plan(c, raw, targets, 'remove')
 }

@@ -4,6 +4,7 @@ import {
   load,
   key,
   envKey,
+  setSavedKeyAccess,
   ids,
   toolId,
   base,
@@ -55,6 +56,8 @@ const program = new Command()
   .option('--env <json>')
   .option('--key-stdin', 'Read one key from stdin')
   .option('--save-in-claude', 'Explicitly store a saved key in Claude Code settings')
+  .option('--save-in-opencode', 'Allow direct OpenCode launches via a private plaintext helper key file')
+  .option('--no-save-in-opencode', 'Remove the private OpenCode key file and use GCAT_API_KEY')
   .addHelpText(
     'after',
     [
@@ -130,9 +133,11 @@ export async function main(argv = process.argv.slice(2)) {
     }
     endpointOptions(c, f)
     if (f.smallModel) c.smallModel = validModel(f.smallModel)
-    if (f.saveInClaude) {
-      if (envKey()) throw Error('Environment keys cannot be persisted')
-      c.embedded = ['claude']
+    if (f.saveInClaude) setSavedKeyAccess(c, 'claude', true)
+    if (f.saveInOpencode !== undefined) {
+      if (cmd !== 'configure' || !selected().includes('opencode'))
+        throw Error('Use configure opencode with --save-in-opencode or --no-save-in-opencode')
+      setSavedKeyAccess(c, 'opencode', f.saveInOpencode)
     }
     switch (cmd) {
       case 'enter':
@@ -164,17 +169,7 @@ export async function main(argv = process.argv.slice(2)) {
         c.lang = name as Config['lang']
         return commit(plan(c, raw))
       case 'auth': {
-        if (sub === 'revoke') {
-          revoke(c)
-          return commit(
-            plan(
-              c,
-              raw,
-              c.tools.filter((t) => t === 'claude'),
-              'remove',
-            ),
-          )
-        }
+        if (sub === 'revoke') return commit(revoke(c, raw))
         if (sub === 'reload') {
           const tools = [toolId(name)]
           if (!f.dryRun) await validate(tools)

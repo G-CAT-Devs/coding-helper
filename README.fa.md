@@ -24,6 +24,8 @@ npx @g-cat/coding-helper
 
 برای اجرای ابزار با کلید ذخیره‌شده از `gcat-helper launch codex` استفاده کنید. برای اجرای مستقل کلود متغیر `ANTHROPIC_AUTH_TOKEN` و برای بقیهٔ ابزارها `GCAT_API_KEY` را تنظیم کنید. در کلود می‌توانید با تأیید جداگانه کلید را در تنظیمات خود ابزار نیز ذخیره کنید.
 
+اگر OpenCode دوباره کلید خواست، از `gcat-helper launch opencode` استفاده کنید. برای اجرای مستقیم `opencode` با کلید ذخیره‌شده، در بخش پیکربندی اوپن‌کد گزینهٔ «استفاده از کلید ذخیره‌شده برای اجرای مستقیم» را انتخاب کنید یا `gcat-helper configure opencode --save-in-opencode` را اجرا کنید. در این حالت یک نسخهٔ متنی از کلید در `~/.gcat-helper/opencode.key` ذخیره می‌شود و تنظیمات اوپن‌کد فقط به فایل اشاره می‌کند. اوپن‌کد را دوباره باز کنید و مدل جی‌کت را انتخاب کنید. برای حذف این نسخه و بازگشت به متغیر محیطی از `gcat-helper configure opencode --no-save-in-opencode` استفاده کنید.
+
 ```sh
 gcat-helper init
 gcat-helper status

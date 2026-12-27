@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2 (2026-12-27)
+
+- Run `gcat-helper configure opencode --save-in-opencode` to let OpenCode v1 and v2 read a private plaintext copy of the saved key when launched directly. The default remains environment or launcher. Rotation, removal and rollback include the key file.
+- Use a private server for helper launches on detected OpenCode 2.6 and later 2.x versions so an existing service cannot reuse an old environment.
+
 ## 1.0.1 (2026-12-27)
 
 - Identify the canonical API and preserve custom URLs until explicitly cleared. Retain the compatibility default during validation.
