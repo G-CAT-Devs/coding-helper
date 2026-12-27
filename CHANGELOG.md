@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (2026-12-27)
 
-- Let OpenCode v1 and v2 use a private key file for direct launches after explicit consent. Include rotation, removal and rollback in the existing configuration transaction. Use a private server for helper launches on detected OpenCode 2.6+ in the 2.x series.
+- Run `gcat-helper configure opencode --save-in-opencode` to let OpenCode v1 and v2 read a private plaintext copy of the saved key when launched directly. The default remains environment or launcher. Rotation, removal and rollback include the key file.
+- Use a private server for helper launches on detected OpenCode 2.6 and later 2.x versions so an existing service cannot reuse an old environment.
 
 ## 1.0.1 (2026-12-27)
 
