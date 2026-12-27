@@ -7,13 +7,24 @@ import { Screen, persian, splitCells } from '../dist/screen.js'
 import { bundled, changePlugin } from '../dist/plugins.js'
 import width from 'string-width'
 afterEach(cleanup)
+async function waitForUpdate(ready) {
+  const deadline = Date.now() + 5000
+  while (!ready()) {
+    assert.ok(Date.now() < deadline, 'Timed out waiting for the terminal to update')
+    await delay(10)
+  }
+  // Let React commit the input handler for the new frame before the next key.
+  await new Promise((resolve) => setImmediate(resolve))
+}
 async function screen(view) {
   const answers = []
   const s = render(React.createElement(Screen, { view, done: (x) => answers.push(x) }))
-  await delay(50)
+  await waitForUpdate(() => s.stdin.listenerCount('readable') > 0)
   const send = async (input) => {
+    const frames = s.frames.length
+    const submitted = answers.length
     s.stdin.write(input)
-    await delay(35)
+    await waitForUpdate(() => s.frames.length > frames || answers.length > submitted)
   }
   return { ...s, answers, send }
 }
@@ -58,8 +69,9 @@ test('narrow terminal clips dynamic rows without splitting wide glyphs', async (
     options: Array.from({ length: 50 }, (_, i) => [String(i), '文'.repeat(70)]),
   })
   Object.defineProperties(s.stdout, { columns: { value: 54 }, rows: { value: 20 } })
+  const frames = s.frames.length
   s.stdout.emit('resize')
-  await delay(60)
+  await waitForUpdate(() => s.frames.length > frames)
   const lines = s.lastFrame().split('\n')
   assert.ok(lines.length <= 20)
   assert.ok(lines.every((l) => width(l) <= 54))
