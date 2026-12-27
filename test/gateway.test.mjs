@@ -25,7 +25,9 @@ test('CLI validates credentials and probes the selected protocol against a local
         assert.equal(req.headers.accept, 'text/event-stream')
         res.setHeader('content-type', 'text/event-stream')
         res.write('event: response.completed\r\ndata: {"type":"response.comp')
-        res.end('leted","response":{"status":"completed","id":"r","output":[{}]}}\r\n\r\n')
+        res.end(
+          'leted","response":{"status":"completed","id":"r","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}}\r\n\r\n',
+        )
       })
       return
     }
@@ -74,6 +76,12 @@ test('CLI validates credentials and probes the selected protocol against a local
   const url = 'http://127.0.0.1:' + server.address().port
   assert.equal((await cli('auth', '--base-url', url)).code, 0)
   const saved = readFileSync(join(h, 'config.json'), 'utf8')
+  for (const flag of ['--model', '--small-model']) {
+    const bad = await cli('auth', '--base-url', url, flag, 'denied')
+    assert.equal(bad.code, 1)
+    assert.match(bad.data.error, /Model unavailable/)
+    assert.equal(readFileSync(join(h, 'config.json'), 'utf8'), saved)
+  }
   assert.ok(!saved.includes('temporary-only'))
   assert.equal(JSON.parse(saved).model, 'gcat-test')
   assert.deepEqual((await cli('models', '--search', 'gcat')).data, ['gcat-test'])

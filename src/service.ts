@@ -71,7 +71,10 @@ export function inspect(c: Config, id: Id, refresh = false) {
 export async function doctor(c: Config, probe?: Id) {
   const result = await check(c)
   const tools = ids.map((id) => inspect(c, id, true))
-  if (result.ok) requireModels(c, probe ? [probe] : c.tools)
+  if (result.ok) {
+    if (probe && !c.overrides[probe] && !c.model) throw Error('Select a listed probe model with --model')
+    requireModels(c, probe ? [probe] : c.tools, !probe)
+  }
   const inference = result.ok && probe ? await check(c, probe) : undefined
   const ok =
     result.ok &&

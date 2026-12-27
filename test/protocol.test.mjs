@@ -110,6 +110,7 @@ test('Messages and Chat use distinct paths and reject misleading payload shapes'
 })
 test('Codex rejects truncated, failed, incomplete, malformed and Chat streams', async () => {
   for (const item of [
+    { type: 'response.completed', response: { status: 'completed', id: 'r', output: [{}] } },
     { type: 'response.created' },
     { type: 'response.failed' },
     { type: 'error', code: 'rate_limit_exceeded' },

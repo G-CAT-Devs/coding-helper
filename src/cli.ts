@@ -122,11 +122,11 @@ export async function main(argv = process.argv.slice(2)) {
       if (!interactive) throw Error('Interactive mode requires a terminal')
       await (await import('./ui.js')).start(page, f)
     }
-    const validate = async (tools: Id[] = []) => {
+    const validate = async (tools: Id[] = [], includeDefaults = false) => {
       const r = await check(c)
       if (!r.ok) throw Error(r.message)
       if (!c.model) choose(c, catalogue(c)[0])
-      requireModels(c, tools)
+      requireModels(c, tools, includeDefaults)
     }
     endpointOptions(c, f)
     if (f.smallModel) c.smallModel = validModel(f.smallModel)
@@ -155,7 +155,7 @@ export async function main(argv = process.argv.slice(2)) {
         secret = key(c)
         if (f.model) choose(c, f.model)
         const tools = f.tool ? [one()] : (piped ?? (c.tools.length ? c.tools : ['claude' as Id]))
-        if (!f.dryRun) await validate(tools)
+        if (!f.dryRun) await validate(tools, true)
         return commit(plan(c, raw, tools, 'both'))
       }
       case 'lang':
@@ -189,7 +189,7 @@ export async function main(argv = process.argv.slice(2)) {
         }
         secret = key(c)
         if (f.model) choose(c, f.model)
-        if (!f.dryRun && secret) await validate(c.tools)
+        if (!f.dryRun && (secret || f.model || f.smallModel)) await validate(c.tools, true)
         return commit(plan(c, raw, c.tools))
       }
       case 'status':
@@ -216,7 +216,7 @@ export async function main(argv = process.argv.slice(2)) {
             if (!c.model) choose(c, f.model)
             for (const id of tools) choose(c, f.model, id)
           }
-          if (!f.dryRun) await validate(tools)
+          if (!f.dryRun) await validate(tools, !!f.smallModel)
         }
         return commit(plan(c, raw, tools, cmd === 'configure' ? 'configure' : 'remove'))
       }

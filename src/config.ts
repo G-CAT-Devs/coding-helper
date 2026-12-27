@@ -159,10 +159,14 @@ export const modelFor = (c: Config, id: Id) => c.overrides[id] || c.model || def
 export function catalogue(c: Config) {
   return c.cache?.base === base(c) ? c.cache.models : defaults
 }
-export function requireModels(c: Config, tools: readonly Id[]) {
+export function requireModels(c: Config, tools: readonly Id[], includeDefaults = false) {
   const models = c.cache?.base === base(c) ? c.cache.models : []
   const selected = tools.map((id) => modelFor(c, id))
-  if (c.smallModel && tools.some((id) => ['claude', 'opencode', 'crush'].includes(id)))
+  if (includeDefaults && c.model) selected.push(c.model)
+  if (
+    c.smallModel &&
+    (includeDefaults || tools.some((id) => ['claude', 'opencode', 'crush'].includes(id)))
+  )
     selected.push(c.smallModel)
   for (const m of selected)
     if (!models.includes(validModel(m)))
@@ -224,7 +228,14 @@ async function streamingResult(response: Response) {
             typeof r.id === 'string' &&
             r.id &&
             Array.isArray(r.output) &&
-            r.output.length
+            r.output.some(
+              (part: any) =>
+                part?.type === 'message' &&
+                Array.isArray(part.content) &&
+                part.content.some(
+                  (block: any) => block?.type === 'output_text' && typeof block.text === 'string',
+                ),
+            )
             ? ''
             : invalid
       }

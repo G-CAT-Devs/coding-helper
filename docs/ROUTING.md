@@ -11,7 +11,7 @@ The canonical inference root is `https://api.gcat.ir/v1`. Manage credentials at 
 |---|---|---|
 | Catalogue | GET /v1/models, Bearer | Nonempty data array with usable IDs. Disabled entries are ignored. |
 | Claude Code | POST /v1/messages, Bearer and anthropic-version | Text content block |
-| Codex | POST /v1/responses, Bearer, stream true | SSE with a successful response.completed, ID and output. Chat, JSON-only replies, premature EOF, failure and incomplete events fail. |
+| Codex | POST /v1/responses, Bearer, stream true | SSE with a successful response.completed, ID and a message with an output text block. Chat, JSON-only replies, premature EOF, failure and incomplete events fail. |
 | OpenCode, Crush and Factory Droid | POST /v1/chat/completions, Bearer | Chat choice with message content |
 
 Access errors stop setup. Check key validity for 401, permissions for 403 and credit requirements for 402. A provider-specific error can identify an unavailable model even on 401. Explicit quota errors are distinct from rate limiting. A bare 429 is ambiguous. No gateway text is forwarded. No automatic retry, alternative route, account change or payment action is performed by the helper. Vendor clients have their own behavior. Never include a real key in fixtures or screenshots.

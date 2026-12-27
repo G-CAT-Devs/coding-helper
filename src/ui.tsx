@@ -380,7 +380,7 @@ export async function start(entry: string, flags: Record<string, any>) {
               ])) === 'yes'
         }
         if (step === 6) {
-          requireModels(c, targets)
+          requireModels(c, targets, true)
           await apply(plan(c, raw, targets, syncMcp ? 'both' : 'configure'))
           if (flags.dryRun) return
           const next = await menu(
@@ -726,7 +726,7 @@ export async function start(entry: string, flags: Record<string, any>) {
         quit = true
         return
     }
-    requireModels(c, c.tools)
+    requireModels(c, c.tools, true)
     await apply(plan(c, raw, c.tools))
   }
   try {
