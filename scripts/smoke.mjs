@@ -35,18 +35,14 @@ try {
     assert.doesNotMatch(readFileSync(path, 'utf8'), /sk-[a-zA-Z0-9_-]{18,}/)
   }
   console.log(version, packed.files.length, 'files', packed.integrity)
-  const previous = join(
-    root,
-    npm('pack', name + '@1.0.0', '--silent', '--ignore-scripts', '--pack-destination', root).trim(),
-  )
-  assert.equal(
-    createHash('sha512').update(readFileSync(previous)).digest('base64'),
-    'p30w72I9BNIbfv/zVKf4NTOtBDLsb9aT8wpcadR4pSE8/jCTUkTB+2p1DsNaUadJ3zlVMZ+vGfaaSi4EpAZ+qA==',
-  )
+  const fixtures = {
+    '1.0.0': 'p30w72I9BNIbfv/zVKf4NTOtBDLsb9aT8wpcadR4pSE8/jCTUkTB+2p1DsNaUadJ3zlVMZ+vGfaaSi4EpAZ+qA==',
+    '1.0.2': '9K2R4TL8roSzgfslWHdlvCqhM2ARP6D5eI+TkErpb7p/drJjR6DVCDVTK3VQ7+9MvNSEuRDlI/+S9wRyXNdhBA==',
+  }
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const url = 'http://127.0.0.1:' + server.address().port
-  for (const upgrade of [false, true]) {
+  for (const upgrade of ['', ...Object.keys(fixtures)]) {
     const prefix = mkdtempSync(join(root, 'install '))
     const home = join(prefix, 'test user')
     const bin = join(prefix, 'node_modules', '.bin')
@@ -90,9 +86,25 @@ try {
     const run = async (...args) => JSON.parse(await cli('gcat-helper', ...args, '--json'))
     const setup = () =>
       run('configure', 'codex', 'opencode', 'claude', 'crush', 'droid', '--base-url', url)
+    let previous
     if (upgrade) {
+      previous = join(
+        root,
+        npm(
+          'pack',
+          name + '@' + upgrade,
+          '--silent',
+          '--ignore-scripts',
+          '--pack-destination',
+          root,
+        ).trim(),
+      )
+      assert.equal(
+        createHash('sha512').update(readFileSync(previous)).digest('base64'),
+        fixtures[upgrade],
+      )
       install(previous)
-      assert.equal(await cli('gchelper', '--version'), '1.0.0')
+      assert.equal(await cli('gchelper', '--version'), upgrade)
       await setup()
     }
     install(candidate)
@@ -103,6 +115,9 @@ try {
     const config = join(home, 'helper', 'config.json')
     const before = readFileSync(config, 'utf8')
     assert.ok(!before.includes('fixture-only'))
+    const ir2 = await run('status', '--plan', 'ir2', '--clear-base-url')
+    assert.equal(ir2.endpoint, 'https://ir2.api.gcat.ir/v1')
+    assert.equal(readFileSync(config, 'utf8'), before)
     install(candidate)
     assert.deepEqual((await setup()).files, [])
     const change = await run('configure', 'codex', '--model', 'two')
@@ -114,14 +129,14 @@ try {
     if (upgrade) {
       install(previous)
       assert.equal((await run('status')).model, 'one')
-      assert.equal(await cli('gchelper', '--version'), '1.0.0')
+      assert.equal(await cli('gchelper', '--version'), upgrade)
     } else {
       await run('backup', 'restore', first.backup, '--yes')
       assert.ok(!existsSync(config))
     }
     console.log(
       upgrade
-        ? 'v1.0.0 upgrade, repeat and downgrade passed'
+        ? 'v' + upgrade + ' upgrade, repeat and downgrade passed'
         : 'fresh install, repeat and restore passed',
     )
   }
