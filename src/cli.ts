@@ -8,7 +8,10 @@ import {
   ids,
   toolId,
   base,
+  gatewayIds,
   endpointOptions,
+  accountModels,
+  checkSavedKey,
   requireModels,
   choose,
   validModel,
@@ -26,6 +29,7 @@ import { plan, backup, doctor, summary, inspect, inventory, revoke } from './ser
 import { listBackups, Transaction } from './storage.js'
 import { plugins, changePlugin } from './plugins.js'
 
+const collect = (value: string, all: string[] = []) => [...all, value]
 const program = new Command()
   .name('gcat-helper')
   .description('G-CAT Coding Helper · manage Claude Code, Codex, OpenCode, Crush and Factory Droid')
@@ -39,7 +43,7 @@ const program = new Command()
   .option('--no-color')
   .option('--probe', 'Send a billable inference test')
   .addOption(new Option('--lang <lang>').choices(['en', 'fa']))
-  .addOption(new Option('--plan <plan>').choices(['current', 'api']))
+  .addOption(new Option('--plan <plan>', 'Gateway preset').choices(gatewayIds))
   .addOption(new Option('--wire-api <api>').choices(['responses']))
   .option('--base-url <url>')
   .option('--clear-base-url', 'Clear the custom endpoint and use the selected plan')
@@ -47,6 +51,13 @@ const program = new Command()
   .option('--allow-billable', 'Consent to one potentially billable probe')
   .option('--model <id>')
   .option('--small-model <id>')
+  .option('--clear-small-model', 'Remove the lightweight model during auth or init')
+  .option(
+    '--clear-override <tool>',
+    'Inherit the primary model during auth or init (repeatable)',
+    collect,
+  )
+  .option('--tool-model <tool=id>', 'Choose a per-tool model during auth or init (repeatable)', collect)
   .option('--search <query>')
   .option('--tool <id>')
   .option('--command <name>')
@@ -54,7 +65,7 @@ const program = new Command()
   .option('--url <url>')
   .option('--headers <json>')
   .option('--env <json>')
-  .option('--key-stdin', 'Read one key from stdin')
+  .option('--key-stdin', 'Read a key for auth or a read-only models lookup')
   .option('--save-in-claude', 'Explicitly store a saved key in Claude Code settings')
   .option('--save-in-opencode', 'Allow direct OpenCode launches via a private plaintext helper key file')
   .option('--no-save-in-opencode', 'Remove the private OpenCode key file and use GCAT_API_KEY')
@@ -65,7 +76,7 @@ const program = new Command()
       'Run without a command to open the dashboard.',
       '  init | enter [tool] | status | doctor [--probe --allow-billable --tool <id>]',
       '  lang show | lang set en|fa',
-      '  auth [key | --key-stdin | --plan api | revoke | reload <tool>]',
+      '  auth [key | --key-stdin | --plan current|api|ir2 | revoke | reload <tool>]',
       '  models [--search text] | tools | install <tools...> | update <tools...>',
       '  configure [tools...] [--model id] | unconfigure <tools...> | launch <tool>',
       '  mcp list | add <name> --command cmd [--args JSON] | add <name> --url URL',
@@ -113,38 +124,73 @@ export async function main(argv = process.argv.slice(2)) {
       return out(backup(id).commit(f.dryRun, f.force))
     }
     const { cfg: c, raw } = load()
+    const previousBase = base(c)
     if (f.lang) c.lang = f.lang
     secret = key(c)
     const [sub, name] = args
     const one = () => toolId(f.tool || sub || '')
     const selected = () => (args.length ? args.map(toolId) : f.tool ? [toolId(f.tool)] : c.tools.slice())
-    const commit = (tx: Transaction) => out(tx.commit(f.dryRun, f.force))
+    const commit = (tx: Transaction) => {
+      const report = tx.commit(f.dryRun, f.force)
+      if (base(c) !== previousBase || (cmd === 'auth' && !sub))
+        return out({
+          ...report,
+          endpoint: base(c) + '/v1',
+          model: c.model,
+          smallModel: c.smallModel,
+          overrides: c.overrides,
+        })
+      out(report)
+    }
     const interactive =
       process.stdin.isTTY && process.stdout.isTTY && !f.yes && !f.json && process.env.TERM !== 'dumb'
     const screen = async (page: string) => {
       if (!interactive) throw Error('Interactive mode requires a terminal')
       await (await import('./ui.js')).start(page, f)
     }
-    const validate = async (tools: Id[] = [], includeDefaults = false) => {
+    const validate = async (tools: readonly Id[] = [], includeDefaults = false) => {
       const r = await check(c)
       if (!r.ok) throw Error(r.message)
       if (!c.model) choose(c, catalogue(c)[0])
       requireModels(c, tools, includeDefaults)
     }
     endpointOptions(c, f)
-    if (f.smallModel) c.smallModel = validModel(f.smallModel)
+    const switching = () => base(c) !== previousBase
+    const account = cmd === 'auth' && sub !== 'reload' && sub !== 'revoke'
+    const setup = cmd === 'init' || !cmd
+    if (!account && !setup && (f.clearSmallModel || f.clearOverride || f.toolModel))
+      throw Error('Use auth or init to change saved model choices')
+    if (
+      switching() &&
+      !account &&
+      !setup &&
+      !['configure', 'models', 'status', 'doctor', 'env', 'tools'].includes(cmd!)
+    )
+      throw Error('Switch gateways with auth before using this command')
+    if (account || setup) accountModels(c, f)
+    else if (f.smallModel) c.smallModel = validModel(f.smallModel)
     if (f.saveInClaude) setSavedKeyAccess(c, 'claude', true)
     if (f.saveInOpencode !== undefined) {
       if (cmd !== 'configure' || !selected().includes('opencode'))
         throw Error('Use configure opencode with --save-in-opencode or --no-save-in-opencode')
       setSavedKeyAccess(c, 'opencode', f.saveInOpencode)
     }
+    if (f.keyStdin) {
+      if ((!account && cmd !== 'models') || sub)
+        throw Error('Use auth --key-stdin or models --key-stdin')
+      if (envKey()) throw Error('Unset the environment key before supplying a different key')
+      if (process.stdin.isTTY) throw Error('Pipe a key or use masked interactive auth')
+      c.apiKey = (await lines())[0]
+      if (!c.apiKey) throw Error('Empty key')
+      secret = c.apiKey
+    }
     switch (cmd) {
       case 'enter':
         return await screen(sub ? toolId(sub) : 'home')
       case undefined:
       case 'init': {
-        if (interactive) return await screen(cmd === 'init' || !raw ? 'welcome' : 'home')
+        if (interactive)
+          return await screen(cmd === 'init' || !raw ? 'welcome' : switching() ? 'key' : 'home')
         if (!f.yes && process.stdin.isTTY)
           throw Error('Use an interactive terminal or pass --yes for unattended setup')
         let piped: Id[] | undefined
@@ -152,15 +198,19 @@ export async function main(argv = process.argv.slice(2)) {
           const input = await lines()
           if (!input.length) throw Error('Run in a terminal, use --yes or pipe setup answers')
           c.lang = input.shift() === '2' ? 'fa' : 'en'
-          c.plan = input.shift() === '2' ? 'api' : 'current'
+          const preset = input.shift()
+          if (!f.plan)
+            endpointOptions(c, { plan: preset === '3' ? 'ir2' : preset === '2' ? 'api' : 'current' })
           if (!key(c)) c.apiKey = input.shift() || ''
           f.model = input.shift() || f.model
           piped = (input.shift() || 'claude').split(/[,\s]+/).map(toolId)
         }
         secret = key(c)
-        if (f.model) choose(c, f.model)
-        const tools = f.tool ? [one()] : (piped ?? (c.tools.length ? c.tools : ['claude' as Id]))
-        if (!f.dryRun) await validate(tools, true)
+        if (piped && f.model) choose(c, f.model)
+        checkSavedKey(c, previousBase)
+        const selectedTools = f.tool ? [one()] : (piped ?? (c.tools.length ? c.tools : ['claude' as Id]))
+        const tools = switching() ? [...new Set([...c.tools, ...selectedTools])] : selectedTools
+        if (!f.dryRun) await validate(switching() ? ids : tools, true)
         return commit(plan(c, raw, tools, 'both'))
       }
       case 'lang':
@@ -175,16 +225,14 @@ export async function main(argv = process.argv.slice(2)) {
           if (!f.dryRun) await validate(tools)
           return commit(plan(c, raw, tools))
         }
-        if (!sub && !f.keyStdin && !f.plan && !f.baseUrl && !f.clearBaseUrl) return await screen('key')
-        if (sub || f.keyStdin) {
+        if (!sub && !f.keyStdin && interactive && !f.dryRun) return await screen('key')
+        if (sub) {
           if (envKey()) throw Error('Unset the environment key before saving a different key')
-          if (f.keyStdin && process.stdin.isTTY) throw Error('Pipe a key or use masked interactive auth')
-          c.apiKey = f.keyStdin ? (await lines())[0] : sub
-          if (!c.apiKey) throw Error('Empty key')
+          c.apiKey = sub
         }
         secret = key(c)
-        if (f.model) choose(c, f.model)
-        if (!f.dryRun && (secret || f.model || f.smallModel)) await validate(c.tools, true)
+        checkSavedKey(c, previousBase)
+        if (!f.dryRun) await validate(ids, true)
         return commit(plan(c, raw, c.tools))
       }
       case 'status':
@@ -204,14 +252,16 @@ export async function main(argv = process.argv.slice(2)) {
       }
       case 'configure':
       case 'unconfigure': {
-        const tools = selected()
+        let tools = selected()
         if (!tools.length) throw Error('Select one or more tools')
         if (cmd === 'configure') {
           if (f.model) {
             if (!c.model) choose(c, f.model)
             for (const id of tools) choose(c, f.model, id)
           }
-          if (!f.dryRun) await validate(tools, !!f.smallModel)
+          checkSavedKey(c, previousBase)
+          if (switching()) tools = [...new Set([...c.tools, ...tools])]
+          if (!f.dryRun) await validate(switching() ? ids : tools, switching() || !!f.smallModel)
         }
         return commit(plan(c, raw, tools, cmd === 'configure' ? 'configure' : 'remove'))
       }

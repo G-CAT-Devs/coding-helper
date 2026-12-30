@@ -17,9 +17,15 @@ import {
   clean,
   masked,
   catalogue,
+  gateways,
+  gatewayIds,
   endpointOptions,
+  accountModels,
+  checkSavedKey,
+  unavailableModels,
   requireModels,
   modelFor,
+  type Gateway,
   type Id,
 } from './config.js'
 import {
@@ -39,10 +45,18 @@ import { listBackups, Transaction } from './storage.js'
 import { plugins, changePlugin } from './plugins.js'
 
 const cancel = Symbol('back')
-export async function start(entry: string, flags: Record<string, any>) {
+export async function start(
+  entry: string,
+  flags: Record<string, any>,
+  interact?: (view: View) => Promise<string | null>,
+) {
   let { cfg: c, raw } = load()
+  let original = structuredClone(c)
+  const switching = () => base(c) !== base(original)
   if (flags.lang) c.lang = flags.lang
   endpointOptions(c, flags)
+  if (entry === 'key' || entry === 'welcome') accountModels(c, flags)
+  if (entry === 'key' && flags.saveInClaude) setSavedKeyAccess(c, 'claude', true)
   let app: ReturnType<typeof render> | undefined
   let seq = 0,
     live = '',
@@ -68,6 +82,11 @@ export async function start(entry: string, flags: Record<string, any>) {
     }
   }
   async function ask(v: View) {
+    if (interact) {
+      const answer = await interact(v)
+      if (answer === null) throw cancel
+      return answer
+    }
     return new Promise<string>((resolve, reject) => {
       paint(v, (result) => (result === null ? reject(cancel) : resolve(result)))
     })
@@ -106,6 +125,7 @@ export async function start(entry: string, flags: Record<string, any>) {
       throw cancel
   }
   async function busy<T>(title: string, fn: () => T | Promise<T>) {
+    if (interact) return fn()
     paint({ title, busy: true }, () => {})
     await new Promise((resolve) => setTimeout(resolve, 55))
     return fn()
@@ -122,14 +142,28 @@ export async function start(entry: string, flags: Record<string, any>) {
     const current = load()
     raw = current.raw
     c = current.cfg
+    original = structuredClone(c)
     if (flags.lang) c.lang = flags.lang
   }
-  async function apply(tx: Transaction, title = t('Review changes', 'بررسی تغییرات')) {
+  function accountPreview() {
+    const changes = [
+      base(original) + '/v1 → ' + base(c) + '/v1',
+      masked(c) + (c.apiKey !== original.apiKey ? t(' · new key', ' · کلید جدید') : ''),
+      t('Primary', 'اصلی') + ' · ' + c.model,
+      t('Lightweight', 'سبک') + ' · ' + (c.smallModel || '—'),
+    ]
+    for (const id of ids)
+      if (original.overrides[id] !== c.overrides[id])
+        changes.push(labels[id] + ' · ' + (c.overrides[id] || t('Use primary', 'مدل اصلی')))
+    return changes
+  }
+  async function apply(tx: Transaction, title = t('Review changes', 'بررسی تغییرات'), account = false) {
     const r = tx.commit(true)
     const body = [
+      ...(account ? accountPreview() : []),
       ...(r.fields.length && title.indexOf('Restore') !== 0
         ? [
-            base(c),
+            ...(account ? [] : [base(c)]),
             ...ids
               .filter((id) => r.fields.some((x) => x.startsWith(labels[id] + ' ')))
               .map(
@@ -202,11 +236,15 @@ export async function start(entry: string, flags: Record<string, any>) {
     c.render = mode === 'compat' ? 'compat' : 'native'
   }
   async function endpoint() {
+    const descriptions: Record<Gateway, string> = {
+      current: 'Legacy / Compatibility',
+      api: 'Canonical API',
+      ir2: 'IR2 Gateway',
+    }
     const selected = await menu(
       t('Connection', 'اتصال'),
       [
-        ['current', 'ai.gcat.ir', 'Compatibility'],
-        ['api', 'api.gcat.ir', 'Canonical'],
+        ...gatewayIds.map<Choice>((id) => [id, new URL(gateways[id]).host, descriptions[id]]),
         ['custom', t('Custom URL', 'نشانی دلخواه')],
       ],
       [t('Current', 'فعلی') + '  ' + base(c)],
@@ -216,43 +254,48 @@ export async function start(entry: string, flags: Record<string, any>) {
     if (selected === 'custom') {
       c.baseUrlOverride = await input('HTTPS base URL', [], false, c.baseUrlOverride)
       await confirm('Trust this gateway?', ['Your key will be sent to ' + base(c)])
-    } else {
+    } else if (gatewayIds.includes(selected as Gateway)) {
+      const plan = selected as Gateway
       if (c.baseUrlOverride)
-        await confirm('Clear custom endpoint?', [
-          base(c),
-          'Switch to ' + (selected === 'api' ? 'api.gcat.ir' : 'ai.gcat.ir'),
-        ])
-      c.plan = selected === 'api' ? 'api' : 'current'
-      c.baseUrlOverride = ''
+        await confirm('Clear custom endpoint?', [base(c), 'Switch to ' + gateways[plan]])
+      endpointOptions(c, { plan, clearBaseUrl: true })
     }
   }
-  async function validate() {
+  async function validate(autoSelect = true) {
     live = ''
     probed = ''
     verified = ''
     const r = await busy(t('Checking connection', 'بررسی اتصال'), () => check(c))
-    if (!r.ok) throw Error(r.message)
+    if (!r.ok) throw Error(base(c) + '/v1 · ' + r.message)
     verified = base(c) + key(c)
     live = r.message
-    if (!c.model) choose(c, catalogue(c)[0])
+    if (autoSelect && !c.model) choose(c, catalogue(c)[0])
   }
   async function auth() {
+    checkSavedKey(c, base(original))
     if (envKey()) {
-      await notice(t('Environment key active', 'کلید محیطی فعال است'), [
+      await confirm(t('Use environment key?', 'استفاده از کلید محیطی؟'), [
+        base(c) + '/v1',
         'GCAT_API_KEY / GCAT_KEY',
         'Unset it to replace a saved key.',
       ])
-    } else {
+      return validate(false)
+    }
+    while (true) {
       const answer = await input(
         t('Enter API key', 'کلید را وارد کنید'),
         [
-          'Panel    https://panel.gcat.ir',
+          base(c) === gateways.ir2
+            ? t('Use a key accepted by IR2.', 'از کلید معتبر برای IR2 استفاده کنید.')
+            : 'Panel    https://panel.gcat.ir',
           'API      ' + base(c) + '/v1',
           t(
             'Saved in the private helper config after review.',
             'پس از تأیید در تنظیمات دستیار ذخیره می‌شود',
           ),
-          c.apiKey ? t('Enter to keep current key', 'برای حفظ کلید فعلی ادامه دهید') : '',
+          c.apiKey
+            ? t('Enter to use the saved key here', 'برای استفاده از کلید ذخیره‌شده Enter بزنید')
+            : '',
         ],
         true,
       )
@@ -260,10 +303,22 @@ export async function start(entry: string, flags: Record<string, any>) {
         c.apiKey = answer
         delete c.cache
       }
+      try {
+        if (!key(c)) throw Error(t('Enter a key for this gateway', 'کلید این سرویس را وارد کنید'))
+        await validate(false)
+        return
+      } catch (err) {
+        const reason = message(err)
+        c.apiKey = original.apiKey
+        await confirm(
+          t('Connection failed', 'اتصال ناموفق بود'),
+          [reason],
+          t('Try again', 'تلاش دوباره'),
+        )
+      }
     }
-    await validate()
   }
-  async function pick(id?: Id, small = false) {
+  async function pick(id?: Id, small = false, replacement = false) {
     if (!live || verified !== base(c) + key(c) || !c.cache) await validate()
     const models = catalogue(c)
     const source =
@@ -271,8 +326,9 @@ export async function start(entry: string, flags: Record<string, any>) {
     const names = [...new Set([...c.favorites, ...c.recent, ...models])].filter((m) =>
       models.includes(m),
     )
+    const role = id ? labels[id] : small ? t('Lightweight', 'سبک') : t('Primary', 'اصلی')
     const selected = await menu(
-      t('Choose a model', 'انتخاب مدل'),
+      role + ' · ' + t('Choose a model', 'انتخاب مدل'),
       [
         ...(small || id
           ? [
@@ -297,7 +353,14 @@ export async function start(entry: string, flags: Record<string, any>) {
         ]),
         ['!custom', t('Enter another model ID', 'ورود شناسه مدل دیگر')],
       ],
-      [source, 'Current  ' + (small ? c.smallModel : id ? modelFor(c, id) : c.model)],
+      [
+        source,
+        ...(replacement ? [t('Unavailable on ', 'در دسترس نیست در ') + base(c)] : []),
+        ...(id && !c.tools.includes(id)
+          ? [t('Override for an inactive tool', 'مدل ابزار غیرفعال')]
+          : []),
+        'Current  ' + (small ? c.smallModel : id ? modelFor(c, id) : c.model),
+      ],
       true,
       small ? c.smallModel || '!reset' : id ? c.overrides[id] || '!reset' : c.model,
     )
@@ -310,6 +373,14 @@ export async function start(entry: string, flags: Record<string, any>) {
     if (!models.includes(m)) throw Error('Select a listed model ID')
     if (small) c.smallModel = validModel(m)
     else choose(c, m, id)
+  }
+  async function reconcileModels() {
+    if (!c.model) await pick()
+    for (const [slot] of unavailableModels(c, ids, true)) {
+      const id = slot === 'primary' || slot === 'small' ? undefined : slot
+      await pick(id, slot === 'small', true)
+    }
+    requireModels(c, ids, true)
   }
   async function installMissing(targets: Id[]) {
     const missing = targets.filter((id) => !detect(id))
@@ -378,6 +449,7 @@ export async function start(entry: string, flags: Record<string, any>) {
           )
           await pick()
           if (m === 'both') await pick(undefined, true)
+          await reconcileModels()
         }
         if (step === 4) {
           const selection = await ask({
@@ -400,8 +472,12 @@ export async function start(entry: string, flags: Record<string, any>) {
               ])) === 'yes'
         }
         if (step === 6) {
-          requireModels(c, targets, true)
-          await apply(plan(c, raw, targets, syncMcp ? 'both' : 'configure'))
+          const refresh =
+            switching() || c.apiKey !== original.apiKey
+              ? [...new Set([...targets, ...c.tools])]
+              : targets
+          requireModels(c, refresh, true)
+          await apply(plan(c, raw, refresh, syncMcp ? 'both' : 'configure'), undefined, true)
           if (flags.dryRun) return
           const next = await menu(
             t('Setup complete', 'راه‌اندازی کامل شد'),
@@ -647,6 +723,7 @@ export async function start(entry: string, flags: Record<string, any>) {
         return setup()
       case 'key':
         await auth()
+        await reconcileModels()
         break
       case 'language':
         await language()
@@ -665,10 +742,9 @@ export async function start(entry: string, flags: Record<string, any>) {
           live = ''
           return apply(revoke(c, raw), 'Forget key and disconnect tools using saved copies')
         }
-        if (a === 'endpoint') {
-          await endpoint()
-          await validate()
-        } else await auth()
+        if (a === 'endpoint') await endpoint()
+        await auth()
+        await reconcileModels()
         break
       }
       case 'models': {
@@ -738,7 +814,7 @@ export async function start(entry: string, flags: Record<string, any>) {
         return
     }
     requireModels(c, c.tools, true)
-    await apply(plan(c, raw, c.tools))
+    await apply(plan(c, raw, c.tools), undefined, p === 'key' || p === 'account')
   }
   try {
     ids.forEach((id) => detect(id))
