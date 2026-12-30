@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.3 (unreleased)
+## 1.0.3 (2026-12-30)
 
 - Add the optional IR2 gateway in setup, account settings and `--plan ir2`. Preserve existing defaults and custom endpoints.
 - Validate the destination and key together. Replace unavailable primary, lightweight and per-tool choices before saving and refreshing managed clients in one transaction.
