@@ -1,3 +1,4 @@
+import { frames } from './stream-fixtures.mjs'
 // Run via npm run smoke. The only network dependency is the public npm registry.
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,6 +19,18 @@ const npm = (...args) =>
     timeout: 150000,
   })
 const server = createServer((req, res) => {
+  if (req.method === 'POST') {
+    assert.equal(req.headers.authorization, 'Bearer fixture-only')
+    const tool = {
+      '/v1/messages': 'claude',
+      '/v1/responses': 'codex',
+      '/v1/chat/completions': 'opencode',
+    }[req.url]
+    assert.ok(tool)
+    res.setHeader('content-type', 'text/event-stream')
+    res.end(frames(tool))
+    return
+  }
   assert.equal(req.method, 'GET')
   assert.equal(req.url, '/v1/models')
   assert.equal(req.headers.authorization, 'Bearer fixture-only')
@@ -36,6 +49,7 @@ try {
   }
   console.log(version, packed.files.length, 'files', packed.integrity)
   const fixtures = {
+    '1.0.3': 'UNnSvgDqh/SUBELzk+sFxtC4JewztU28Dfjp60Jc2cWDLR2VrCQfmNdzAgdS93pUWyBwuB5VqjBNgzdQJIgm6w==',
     '1.0.0': 'p30w72I9BNIbfv/zVKf4NTOtBDLsb9aT8wpcadR4pSE8/jCTUkTB+2p1DsNaUadJ3zlVMZ+vGfaaSi4EpAZ+qA==',
     '1.0.2': '9K2R4TL8roSzgfslWHdlvCqhM2ARP6D5eI+TkErpb7p/drJjR6DVCDVTK3VQ7+9MvNSEuRDlI/+S9wRyXNdhBA==',
   }
@@ -86,6 +100,20 @@ try {
     const run = async (...args) => JSON.parse(await cli('gcat-helper', ...args, '--json'))
     const setup = () =>
       run('configure', 'codex', 'opencode', 'claude', 'crush', 'droid', '--base-url', url)
+    const config = join(home, 'helper', 'config.json')
+    const snapshot = () =>
+      [
+        config,
+        join(home, 'codex', 'config.toml'),
+        join(home, 'codex', 'gcat.config.toml'),
+        join(home, 'helper', 'codex-models.json'),
+        join(home, '.claude', 'settings.json'),
+        join(home, 'config', 'opencode', 'opencode.json'),
+        join(home, 'config', 'crush', 'crush.json'),
+        join(home, '.factory', 'settings.json'),
+      ].map((file) =>
+        existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : null,
+      )
     let previous
     if (upgrade) {
       previous = join(
@@ -107,12 +135,32 @@ try {
       assert.equal(await cli('gchelper', '--version'), upgrade)
       await setup()
     }
+    const oldFiles = snapshot()
     install(candidate)
     assert.match(await cli('gcat-helper', '--help'), /Usage:/)
     assert.equal(await cli('gchelper', '--version'), version)
+    if (!upgrade) await run('auth', '--base-url', url)
+    assert.equal((await run('status')).endpoint, url + '/v1')
+    const verifications = []
+    for (const tool of ['codex', 'opencode', 'claude', 'crush', 'droid']) {
+      for (const model of tool === 'codex' ? ['one', 'two'] : ['one']) {
+        const verified = await run(
+          'models',
+          'verify',
+          '--tool',
+          tool,
+          '--model',
+          model,
+          '--allow-billable',
+        )
+        assert.equal(verified.verified, true)
+        assert.ok(verified.backup)
+        verifications.push(verified.backup)
+      }
+    }
     const first = await setup()
-    if (!upgrade) assert.equal(first.files.length, 6)
-    const config = join(home, 'helper', 'config.json')
+    assert.ok(first.backup)
+    assert.equal((await run('models', '--offline')).models.length, 2)
     const before = readFileSync(config, 'utf8')
     assert.ok(!before.includes('fixture-only'))
     const ir2 = await run('status', '--plan', 'ir2', '--clear-base-url')
@@ -122,17 +170,22 @@ try {
     assert.deepEqual((await setup()).files, [])
     const change = await run('configure', 'codex', '--model', 'two')
     assert.ok(change.backup)
-    assert.match(readFileSync(join(home, 'codex', 'config.toml'), 'utf8'), /model = "two"/)
+    assert.match(readFileSync(join(home, 'codex', 'gcat.config.toml'), 'utf8'), /model = "two"/)
     await run('backup', 'restore', change.backup, '--yes')
     assert.equal(readFileSync(config, 'utf8'), before)
-    assert.match(readFileSync(join(home, 'codex', 'config.toml'), 'utf8'), /model = "one"/)
+    assert.match(readFileSync(join(home, 'codex', 'gcat.config.toml'), 'utf8'), /model = "one"/)
+    await run('backup', 'restore', first.backup, '--yes')
+    assert.ok(!existsSync(join(home, 'codex', 'gcat.config.toml')))
     if (upgrade) {
+      // Old helpers cannot understand the new profile and ownership records.
+      // Restore each transaction in reverse, then compare all files by digest.
+      for (const backup of verifications.reverse()) await run('backup', 'restore', backup, '--yes')
+      assert.deepEqual(snapshot(), oldFiles)
       install(previous)
       assert.equal((await run('status')).model, 'one')
       assert.equal(await cli('gchelper', '--version'), upgrade)
     } else {
-      await run('backup', 'restore', first.backup, '--yes')
-      assert.ok(!existsSync(config))
+      assert.deepEqual((await run('status')).tools, [])
     }
     console.log(
       upgrade

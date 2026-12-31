@@ -1,3 +1,7 @@
+import { preferenceFiles } from './preferences.js'
+import { missing, requireVerified } from './compatibility.js'
+import { rememberCatalogue, activeCache } from './config.js'
+import { profilePath } from './managed.js'
 import {
   requireModels,
   base,
@@ -30,13 +34,22 @@ export function plan(
   tools: Id[] = [],
   operation: 'configure' | 'remove' | 'sync' | 'both' = 'configure',
   only?: string,
+  verified = false,
 ) {
   const next = structuredClone(c)
   if (envKey() && operation !== 'sync') next.embedded = next.embedded.filter((t) => !tools.includes(t))
   const tx = new Transaction()
   if (tools.length && ['configure', 'both'].includes(operation) && !key(next))
     throw Error('API key required. Open Account or set GCAT_API_KEY.')
+  if (verified) rememberCatalogue(next)
   for (const id of tools) {
+    if (verified && (operation === 'configure' || operation === 'both')) {
+      const models = requireVerified(next, id)
+      if (!next.pickers?.[id] && next.tools.includes(id) && ['codex', 'droid', 'crush'].includes(id)) {
+        configure(tx, next, id, true)
+      }
+      ;(next.pickers ??= {})[id] = models
+    }
     if (operation !== 'sync') configure(tx, next, id, operation === 'remove')
     if (operation === 'sync' || operation === 'both') sync(tx, next, id, only)
   }
@@ -46,11 +59,21 @@ export function plan(
     )
   return save(tx, next, raw)
 }
+export function verifiedPlan(
+  c: Config,
+  raw: string | null,
+  tools: Id[],
+  operation: 'configure' | 'both' = 'configure',
+) {
+  return plan(c, raw, tools, operation, undefined, true)
+}
 export function backup(id: string) {
-  return restore(id, allowed())
+  return restore(id, [...allowed(), ...preferenceFiles()])
 }
 export function summary(c: Config) {
   return {
+    catalogueDate: activeCache(c)?.date,
+    unverified: c.tools.filter((id) => missing(c, id).length),
     plan: c.plan,
     endpoint: base(c) + '/v1',
     key: masked(c),
@@ -68,7 +91,7 @@ export function inspect(c: Config, id: Id, refresh = false) {
     version: detect(id, refresh) || 'Not installed',
     configuration: status(c, id),
     model: modelFor(c, id),
-    path: paths(id),
+    path: id === 'codex' && c.pickers?.codex ? profilePath() : paths(id),
     credential:
       c.embedded.includes(id) && !envKey()
         ? id === 'opencode'
@@ -126,5 +149,7 @@ export function revoke(c: Config, raw: string | null) {
   c.apiKey = ''
   c.embedded = []
   delete c.cache
+  delete c.catalogues
+  delete c.proofs
   return plan(c, raw, targets, 'remove')
 }

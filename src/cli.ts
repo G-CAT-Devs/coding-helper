@@ -1,13 +1,19 @@
+import { compatibility, missing, verify } from './compatibility.js'
+import { replies, rtl } from './preferences.js'
 import { Command, Option } from 'commander'
 import { createInterface } from 'node:readline'
 import {
   load,
+  activeCache,
+  rememberCatalogue,
+  save,
   key,
   envKey,
   setSavedKeyAccess,
   ids,
   toolId,
   base,
+  gateways,
   gatewayIds,
   endpointOptions,
   accountModels,
@@ -25,7 +31,7 @@ import {
   type Id,
 } from './config.js'
 import { install, launch, validateServer } from './tools.js'
-import { plan, backup, doctor, summary, inspect, inventory, revoke } from './service.js'
+import { plan, verifiedPlan, backup, doctor, summary, inspect, inventory, revoke } from './service.js'
 import { listBackups, Transaction } from './storage.js'
 import { plugins, changePlugin } from './plugins.js'
 
@@ -47,6 +53,9 @@ const program = new Command()
   .addOption(new Option('--wire-api <api>').choices(['responses']))
   .option('--base-url <url>')
   .option('--clear-base-url', 'Clear the custom endpoint and use the selected plan')
+  .option('--offline', 'Read the last saved catalogue without connecting')
+  .option('--refresh-models', 'Refresh the selected tool before launch')
+  .option('--local <path>', 'Built opencode-rtl-fa directory')
   .option('--details', 'Include known context lengths in models')
   .option('--allow-billable', 'Consent to one potentially billable probe')
   .option('--model <id>')
@@ -65,7 +74,7 @@ const program = new Command()
   .option('--url <url>')
   .option('--headers <json>')
   .option('--env <json>')
-  .option('--key-stdin', 'Read a key for auth or a read-only models lookup')
+  .option('--key-stdin', 'Read a key for auth, listing or individual model verification')
   .option('--save-in-claude', 'Explicitly store a saved key in Claude Code settings')
   .option('--save-in-opencode', 'Allow direct OpenCode launches via a private plaintext helper key file')
   .option('--no-save-in-opencode', 'Remove the private OpenCode key file and use GCAT_API_KEY')
@@ -75,7 +84,12 @@ const program = new Command()
       '',
       'Run without a command to open the dashboard.',
       '  init | enter [tool] | status | doctor [--probe --allow-billable --tool <id>]',
-      '  lang show | lang set en|fa',
+      '  lang show | lang set en|fa | lang calibrate',
+      '  language replies fa|off --tool <id>',
+      '  rtl enable opencode [--local <path>] | rtl disable opencode',
+      '  models [--offline] [--details] [--tool <id>] | models sync [--tool <id>]',
+      '  models verify --tool <id> --model <id> --allow-billable',
+      '  launch <tool> [--refresh-models]',
       '  auth [key | --key-stdin | --plan current|api|ir2 | revoke | reload <tool>]',
       '  models [--search text] | tools | install <tools...> | update <tools...>',
       '  configure [tools...] [--model id] | unconfigure <tools...> | launch <tool>',
@@ -124,6 +138,7 @@ export async function main(argv = process.argv.slice(2)) {
       return out(backup(id).commit(f.dryRun, f.force))
     }
     const { cfg: c, raw } = load()
+    const original = structuredClone(c)
     const previousBase = base(c)
     if (f.lang) c.lang = f.lang
     secret = key(c)
@@ -154,7 +169,23 @@ export async function main(argv = process.argv.slice(2)) {
       if (!c.model) choose(c, catalogue(c)[0])
       requireModels(c, tools, includeDefaults)
     }
+    if (f.offline && (cmd !== 'models' || sub))
+      throw Error('Use models --offline to browse cached models')
+    if (f.refreshModels && cmd !== 'launch') throw Error('Use launch <tool> --refresh-models')
+    if (f.local && (cmd !== 'rtl' || sub !== 'enable'))
+      throw Error('Use rtl enable opencode --local <path>')
     endpointOptions(c, f)
+    // A saved custom URL normally wins over a preset. Never let that silently
+    // redirect a billable check intended for a named gateway.
+    if (
+      ((cmd === 'models' && sub === 'verify') || (cmd === 'doctor' && f.probe)) &&
+      f.plan &&
+      !f.baseUrl &&
+      base(c) !== gateways[c.plan]
+    )
+      throw Error(
+        'Custom endpoint active. Use --clear-base-url to test the selected preset, or omit --plan to test the custom endpoint.',
+      )
     const switching = () => base(c) !== previousBase
     const account = cmd === 'auth' && sub !== 'reload' && sub !== 'revoke'
     const setup = cmd === 'init' || !cmd
@@ -176,13 +207,43 @@ export async function main(argv = process.argv.slice(2)) {
       setSavedKeyAccess(c, 'opencode', f.saveInOpencode)
     }
     if (f.keyStdin) {
-      if ((!account && cmd !== 'models') || sub)
-        throw Error('Use auth --key-stdin or models --key-stdin')
+      if (!(account && !sub) && !(cmd === 'models' && (!sub || sub === 'verify')))
+        throw Error('Use auth, models or models verify with --key-stdin')
       if (envKey()) throw Error('Unset the environment key before supplying a different key')
       if (process.stdin.isTTY) throw Error('Pipe a key or use masked interactive auth')
       c.apiKey = (await lines())[0]
       if (!c.apiKey) throw Error('Empty key')
       secret = c.apiKey
+    }
+    const refresh = async (targets: Id[], all = false) => {
+      if (targets.some((id) => !c.tools.includes(id))) throw Error('Configure this tool before sync')
+      if (!f.dryRun) {
+        await validate(all ? [] : targets)
+        rememberCatalogue(c, true)
+      }
+      if (f.dryRun && !activeCache(c)) return plan(c, raw)
+      const skipped = all ? targets.filter((id) => missing(c, id).length) : []
+      const tx = verifiedPlan(
+        c,
+        raw,
+        targets.filter((id) => !skipped.includes(id)),
+      )
+      for (const id of skipped)
+        tx.fields.push(
+          'Skipped ' + id + ' · unverified or unavailable model ' + missing(c, id).join(', '),
+        )
+      return tx
+    }
+    const applyTools = (tools: Id[], op: 'configure' | 'both' = 'configure') => {
+      if (f.dryRun && !activeCache(c)) {
+        const tx = save(new Transaction(), c, raw)
+        if (tools.length)
+          tx.fields.push(
+            'Client preview requires a saved catalogue and verification. No client changes planned.',
+          )
+        return tx
+      }
+      return verifiedPlan(c, raw, tools, op)
     }
     switch (cmd) {
       case 'enter':
@@ -211,9 +272,24 @@ export async function main(argv = process.argv.slice(2)) {
         const selectedTools = f.tool ? [one()] : (piped ?? (c.tools.length ? c.tools : ['claude' as Id]))
         const tools = switching() ? [...new Set([...c.tools, ...selectedTools])] : selectedTools
         if (!f.dryRun) await validate(switching() ? ids : tools, true)
-        return commit(plan(c, raw, tools, 'both'))
+        return commit(applyTools(tools, 'both'))
       }
+      case 'rtl':
+        if (!['enable', 'disable'].includes(sub) || name !== 'opencode')
+          throw Error('Use rtl enable|disable opencode')
+        if (sub === 'enable' && !f.dryRun && !f.yes) {
+          if (interactive) return await screen('rtl-enable')
+          throw Error(
+            'Third-party plugin can read conversations and rewrite streamed replies. Review --dry-run and approve with --yes.',
+          )
+        }
+        return commit(rtl(c, raw, sub === 'enable', f.local))
+      case 'language':
+        if (sub !== 'replies' || !['fa', 'off'].includes(name) || !f.tool)
+          throw Error('Use language replies fa|off --tool <id>')
+        return commit(replies(c, raw, one(), name === 'fa'))
       case 'lang':
+        if (sub === 'calibrate') return await screen('calibrate')
         if (!sub || sub === 'show') return out(c.lang)
         if (sub !== 'set' || !['en', 'fa'].includes(name)) throw Error('Use lang set en|fa')
         c.lang = name as Config['lang']
@@ -223,7 +299,7 @@ export async function main(argv = process.argv.slice(2)) {
         if (sub === 'reload') {
           const tools = [toolId(name)]
           if (!f.dryRun) await validate(tools)
-          return commit(plan(c, raw, tools))
+          return commit(applyTools(tools))
         }
         if (!sub && !f.keyStdin && interactive && !f.dryRun) return await screen('key')
         if (sub) {
@@ -233,21 +309,62 @@ export async function main(argv = process.argv.slice(2)) {
         secret = key(c)
         checkSavedKey(c, previousBase)
         if (!f.dryRun) await validate(ids, true)
-        return commit(plan(c, raw, c.tools))
+        return commit(applyTools(c.tools))
       }
       case 'status':
         return out(summary(c))
       case 'tools':
         return out(ids.map((id) => inspect(c, id, !f.dryRun)))
       case 'models': {
-        await validate()
-        const models = catalogue(c).filter((m) =>
+        if (sub === 'sync' || sub === 'verify') {
+          if (switching() && sub === 'sync')
+            throw Error('Switch gateways with auth before updating models')
+          if (switching() && !f.keyStdin && !envKey())
+            throw Error(
+              'Supply the destination key with --key-stdin before verifying on another gateway.',
+            )
+          if (sub === 'sync') return commit(await refresh(f.tool ? [one()] : c.tools, !f.tool))
+          if (!f.tool || !f.model) throw Error('Use models verify --tool <id> --model <id>')
+          const tool = one(),
+            model = validModel(f.model)
+          if (f.dryRun) return out({ dryRun: true, endpoint: base(c), tool, model })
+          if (!f.allowBillable)
+            throw Error('Verification may consume credit. Add --allow-billable to confirm one request.')
+          await validate()
+          await verify(c, tool, model, true)
+          rememberCatalogue(c, true)
+          // A verification can prepare a gateway change without switching the
+          // account, persisting a piped credential or changing any defaults.
+          original.proofs = c.proofs
+          original.catalogues = c.catalogues
+          if (!switching() && key(original) === key(c)) original.cache = c.cache
+          return out({ ...plan(original, raw).commit(), tool, model, verified: true })
+        }
+        if (sub) throw Error('Use models, models sync or models verify')
+        if (!f.offline) await validate()
+        const cache = activeCache(c)
+        if (!cache) throw Error('No saved catalogue for this gateway and key. Run models sync.')
+        const tool = f.tool ? one() : undefined
+        const models = cache.models.filter((m) =>
           m.toLowerCase().includes((f.search || '').toLowerCase()),
         )
+        const results =
+          f.details || tool
+            ? models.map((id) => ({
+                id,
+                context_length: cache.context?.[id] ?? null,
+                ...(tool ? { compatibility: compatibility(c, tool, id) } : {}),
+              }))
+            : models
         return out(
-          f.details
-            ? models.map((id) => ({ id, context_length: c.cache?.context?.[id] ?? null }))
-            : models,
+          f.offline
+            ? {
+                offline: true,
+                date: cache.date,
+                ageMinutes: Math.max(0, Math.floor((Date.now() - Date.parse(cache.date)) / 60000)),
+                models: results,
+              }
+            : results,
         )
       }
       case 'configure':
@@ -263,13 +380,20 @@ export async function main(argv = process.argv.slice(2)) {
           if (switching()) tools = [...new Set([...c.tools, ...tools])]
           if (!f.dryRun) await validate(switching() ? ids : tools, switching() || !!f.smallModel)
         }
-        return commit(plan(c, raw, tools, cmd === 'configure' ? 'configure' : 'remove'))
+        return commit(cmd === 'configure' ? applyTools(tools) : plan(c, raw, tools, 'remove'))
       }
       case 'update':
       case 'install':
       case 'launch': {
         const tools = cmd === 'launch' ? [one()] : [...new Set(selected())]
         if (!tools.length) throw Error('Select a tool')
+        if (f.refreshModels) {
+          const tx = await refresh(tools)
+          if (f.dryRun) return commit(tx)
+          tx.commit(false, f.force)
+          launch(load().cfg, tools[0])
+          return out({ action: cmd, tools })
+        }
         for (const id of tools)
           if (!f.dryRun) cmd === 'launch' ? launch(c, id) : install(id, cmd === 'update')
         return out({ dryRun: !!f.dryRun, action: cmd, tools })
@@ -317,7 +441,8 @@ export async function main(argv = process.argv.slice(2)) {
         return out({ action: changePlugin(sub, name || '', f.dryRun), dryRun: !!f.dryRun })
       }
       case 'doctor': {
-        if (f.probe && f.dryRun) return out({ dryRun: true, probe: toolId(f.tool || 'opencode') })
+        if (f.probe && f.dryRun)
+          return out({ dryRun: true, endpoint: base(c), probe: toolId(f.tool || 'opencode') })
         if (f.probe && !f.allowBillable)
           throw Error('Inference may consume credit. Add --allow-billable to confirm.')
         if (f.probe && f.model) choose(c, f.model, toolId(f.tool || 'opencode'))

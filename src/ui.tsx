@@ -1,3 +1,8 @@
+import { localize } from './persian.js'
+import { compatibility, verify, missing } from './compatibility.js'
+import { replies, rtl, pluginName } from './preferences.js'
+import { verifiedPlan } from './service.js'
+import { activeCache, rememberCatalogue } from './config.js'
 import { render } from 'ink'
 import { Screen, persian, type View, type Choice } from './screen.js'
 import {
@@ -67,10 +72,20 @@ export async function start(
     if (verified !== base(c) + key(c)) return t('Connection untested', 'اتصال بررسی نشده')
     return [live, probed || t('Inference untested', 'تولید متن بررسی نشده')].filter(Boolean).join(' · ')
   }
-  const t = (en: string, fa: string) =>
-    c.lang === 'fa' ? (c.render === 'compat' ? persian(fa) : fa) : en
+  const t = (en: string, fa: string) => (c.lang === 'fa' ? fa : en)
+  const translated = (s: string) => (c.lang === 'fa' ? localize(s) : s)
+  const credential = () =>
+    key(c)
+      ? '•••••••• ' + (envKey() ? t('(environment)', '(محیطی)') : t('(saved)', '(ذخیره‌شده)'))
+      : translated(masked(c))
   const paint = (v: View, done: (s: string | null) => void) => {
-    const element = <Screen key={++seq} view={{ ...v, fa: c.lang === 'fa' }} done={done} />
+    const element = (
+      <Screen
+        key={++seq}
+        view={{ compat: c.lang === 'fa' && c.render === 'compat', ...v, fa: c.lang === 'fa' }}
+        done={done}
+      />
+    )
     if (app) app.rerender(element)
     else app = render(element, { exitOnCtrlC: true })
   }
@@ -132,7 +147,7 @@ export async function start(
   }
   async function external(fn: () => void) {
     if (flags.dryRun) {
-      await notice('Dry run', ['No command executed'])
+      await notice(t('Dry run', 'پیش‌نمایش'), [t('No command executed', 'دستوری اجرا نشد')])
       return
     }
     close()
@@ -148,7 +163,7 @@ export async function start(
   function accountPreview() {
     const changes = [
       base(original) + '/v1 → ' + base(c) + '/v1',
-      masked(c) + (c.apiKey !== original.apiKey ? t(' · new key', ' · کلید جدید') : ''),
+      credential() + (c.apiKey !== original.apiKey ? t(' · new key', ' · کلید جدید') : ''),
       t('Primary', 'اصلی') + ' · ' + c.model,
       t('Lightweight', 'سبک') + ' · ' + (c.smallModel || '—'),
     ]
@@ -172,20 +187,22 @@ export async function start(
                   ' · ' +
                   modelFor(c, id) +
                   ' · ' +
-                  (c.embedded.includes(id) && !envKey() ? 'Saved key' : credentials[id]),
+                  (c.embedded.includes(id) && !envKey()
+                    ? t('Saved key', 'کلید ذخیره‌شده')
+                    : credentials[id]),
               ),
           ]
         : []),
       ...r.files,
       ...r.fields,
-      ...r.conflicts.map((x) => '⚠ Replace existing value · ' + x),
+      ...r.conflicts.map((x) => t('⚠ Replace existing value · ', '⚠ جایگزینی مقدار فعلی · ') + x),
     ]
     if (!r.files.length) {
       await notice(title, [t('Already up to date', 'بدون تغییر')])
       return
     }
     if (flags.dryRun) {
-      await notice('Dry run', body)
+      await notice(t('Dry run', 'پیش‌نمایش'), body)
       return
     }
     await confirm(
@@ -201,45 +218,193 @@ export async function start(
       )
     const result = tx.commit(false, true)
     reload()
-    await notice(t('Changes applied', 'تغییرات ذخیره شد'), ['Backup  ' + result.backup])
+    await notice(t('Changes applied', 'تغییرات ذخیره شد'), [t('Backup  ', 'پشتیبان  ') + result.backup])
   }
   async function language() {
-    const lang = await menu('Interface language', [
-      ['en', 'English'],
-      ['fa', 'Persian / Farsi', 'Check display first'],
-    ])
-    if (lang === 'en') {
-      c.lang = 'en'
-      return
-    }
     const sample = 'برای ادامه یک مدل را انتخاب کنید'
-    const mode = await menu(
-      'Which line reads correctly?',
-      [
-        ['native', '1   Native Persian'],
-        ['compat', '2   Compatibility mode'],
-        ['en', 'Keep English'],
+    const mode = await ask({
+      title: 'Persian / فارسی · English',
+      body: ['1  ' + persian(sample), '2  ' + sample, '3  English', 'Choose the readable line · Enter'],
+      options: [
+        ['compat', '1   Persian · Compatibility'],
+        ['native', '2   Persian · Native'],
+        ['en', '3   English'],
       ],
-      [
-        '1  ' + sample,
-        '2  ' + persian(sample),
-        '',
-        'Check the letter order and spacing.',
-        'Esc returns to English.',
-      ],
-    )
-    if (mode === 'en') {
-      c.lang = 'en'
-      return
+      selected: c.lang === 'en' ? 'en' : c.render,
+      compat: false,
+    })
+    c.lang = mode === 'en' ? 'en' : 'fa'
+    if (mode === 'compat' || mode === 'native') c.render = mode
+  }
+  async function setupRtl(local?: string) {
+    const tx = rtl(c, raw, true, local)
+    await confirm(t('Trust this OpenCode plugin?', 'به این افزونه اعتماد دارید؟'), [
+      local || pluginName,
+      t(
+        'This third-party plugin can read conversations and rewrite streamed replies.',
+        'این افزونه به گفتگوها دسترسی دارد و متن پاسخ را حین دریافت بازنویسی می‌کند.',
+      ),
+      t(
+        'Changes apply to all OpenCode projects.',
+        'این تغییر روی همهٔ پروژه‌های OpenCode اعمال می‌شود.',
+      ),
+    ])
+    await apply(tx)
+  }
+  async function preferences() {
+    const action = await menu(t('Persian and RTL', 'فارسی و راست‌چین'), [
+      ['display', t('Display and language', 'زبان و نمایش متن')],
+      ['replies', t('Persian replies', 'پاسخ فارسی')],
+      ['plugin', 'OpenCode · ' + pluginName],
+      ['local', 'OpenCode · opencode-rtl-fa'],
+      ...(c.rtl ? [['disable', t('Disable OpenCode RTL', 'غیرفعال کردن راست‌چین')] as Choice] : []),
+      ['en', 'English'],
+    ])
+    if (action === 'display' || action === 'en') {
+      if (action === 'en') c.lang = 'en'
+      else await language()
+      return apply(plan(c, raw))
     }
-    c.lang = 'fa'
-    c.render = mode === 'compat' ? 'compat' : 'native'
+    if (action === 'replies') {
+      const id = toolId(
+        await menu(
+          t('Toggle Persian replies', 'تغییر زبان پاسخ‌ها'),
+          ids.map((id) => [
+            id,
+            labels[id],
+            c.replies?.includes(id) ? t('On', 'فعال') : t('Off', 'غیرفعال'),
+          ]),
+          [
+            t(
+              'User-wide preference. Keep commands and code unchanged.',
+              'ترجیح شخصی در همهٔ پروژه‌ها، بدون تغییر دستورها و کد.',
+            ),
+            t('Codex uses only its G-CAT profile.', 'فقط در نمایهٔ جی‌کت برای Codex'),
+          ],
+        ),
+      )
+      return apply(replies(c, raw, id, !c.replies?.includes(id)))
+    }
+    if (action === 'disable') return apply(rtl(c, raw, false))
+    if (action === 'local') {
+      const local = await input(t('Built plugin directory', 'پوشهٔ افزونهٔ ساخته‌شده'))
+      if (!local) throw cancel
+      return setupRtl(local)
+    }
+    return setupRtl()
+  }
+  const stateLabel = (s: string) =>
+    ({
+      verified: t('Verified', 'تأیید شده'),
+      unverified: t('Unverified', 'بررسی نشده'),
+      incompatible: t('Incompatible', 'ناسازگار'),
+      unavailable: t('Unavailable', 'خارج از دسترس'),
+    })[s] ?? s
+  async function verifyOne(id: Id, model: string) {
+    await confirm(t('Potentially billable test', 'آزمون با احتمال کسر اعتبار'), [
+      base(c),
+      labels[id],
+      model,
+      t(
+        'Send one streamed tool-call request. This may consume credit. No tool will run.',
+        'یک درخواست برای بررسی فراخوانی ابزار ارسال می‌شود. ممکن است هزینه داشته باشد. هیچ ابزاری اجرا نمی‌شود.',
+      ),
+    ])
+    if (flags.dryRun) throw cancel
+    await busy(t('Verifying model', 'در حال بررسی مدل'), () => verify(c, id, model, true))
+  }
+  async function approvedTools(targets: Id[]) {
+    const approved: Id[] = []
+    for (const id of targets) {
+      let skip = false
+      for (const model of missing(c, id)) {
+        const state = compatibility(c, id, model)
+        const canSkip =
+          !c.tools.includes(id) ||
+          (!switching() &&
+            c.apiKey === original.apiKey &&
+            modelFor(original, id) === modelFor(c, id) &&
+            c.smallModel === original.smallModel)
+        const action = await menu(
+          labels[id] + ' · ' + stateLabel(state),
+          [
+            [
+              'skip',
+              canSkip
+                ? t('Skip this tool', 'فعلاً از این ابزار بگذر')
+                : t('Cancel changes', 'لغو تغییرات'),
+            ],
+            ...(state === 'unverified'
+              ? [
+                  [
+                    'verify',
+                    t('Verify this model (may cost credit)', 'بررسی مدل با احتمال کسر اعتبار'),
+                  ] as Choice,
+                ]
+              : []),
+          ],
+          [
+            model,
+            base(c),
+            t(
+              'Existing settings will be preserved if skipped.',
+              'با رد کردن این مرحله تنظیمات فعلی حفظ می‌شود.',
+            ),
+          ],
+        )
+        if (action === 'skip') {
+          if (!canSkip) throw cancel
+          skip = true
+          break
+        }
+        await verifyOne(id, model)
+      }
+      if (!skip) approved.push(id)
+    }
+    return approved
+  }
+  function age() {
+    const cache = activeCache(c)
+    if (!cache) return t('No saved catalogue', 'فهرستی ذخیره نشده است')
+    const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(cache.date)) / 60000))
+    return (
+      t('Saved catalogue', 'فهرست ذخیره‌شده') +
+      ' · ' +
+      minutes +
+      t(' min ago', ' دقیقه پیش') +
+      ' · ' +
+      cache.date.slice(0, 10)
+    )
+  }
+  async function browse(offline: boolean) {
+    if (!offline) await validate()
+    const cache = activeCache(c)
+    if (!cache) return notice(age(), [t('Refresh the catalogue first.', 'ابتدا فهرست را به‌روز کنید.')])
+    const id = toolId(
+      await menu(
+        t('Compatibility by tool', 'سازگاری با ابزار'),
+        ids.map((id) => [id, labels[id]]),
+        [base(c), offline ? age() : live],
+      ),
+    )
+    const model = await menu(
+      labels[id],
+      cache.models.map((m) => [m, m, stateLabel(compatibility(c, id, m))]),
+      [offline ? age() : live],
+      true,
+    )
+    const state = compatibility(c, id, model)
+    const info = [model, stateLabel(state), base(c)]
+    if (offline || state !== 'unverified') return notice(labels[id], info)
+    await verifyOne(id, model)
+    rememberCatalogue(c, true)
+    await apply(plan(c, raw), t('Save verification result', 'ذخیرهٔ نتیجهٔ بررسی'))
   }
   async function endpoint() {
     const descriptions: Record<Gateway, string> = {
-      current: 'Legacy / Compatibility',
-      api: 'Canonical API',
-      ir2: 'IR2 Gateway',
+      current: t('Legacy / Compatibility', 'سازگاری با نسخه‌های قبل'),
+      api: t('Canonical API', 'درگاه اصلی'),
+      ir2: t('IR2 Gateway', 'درگاه دوم ایران'),
     }
     const selected = await menu(
       t('Connection', 'اتصال'),
@@ -253,11 +418,16 @@ export async function start(
     )
     if (selected === 'custom') {
       c.baseUrlOverride = await input('HTTPS base URL', [], false, c.baseUrlOverride)
-      await confirm('Trust this gateway?', ['Your key will be sent to ' + base(c)])
+      await confirm(t('Trust this gateway?', 'به این درگاه اعتماد دارید؟'), [
+        t('Your key will be sent to ', 'کلید شما به این نشانی فرستاده می‌شود  ') + base(c),
+      ])
     } else if (gatewayIds.includes(selected as Gateway)) {
       const plan = selected as Gateway
       if (c.baseUrlOverride)
-        await confirm('Clear custom endpoint?', [base(c), 'Switch to ' + gateways[plan]])
+        await confirm(t('Clear custom endpoint?', 'نشانی سفارشی حذف شود؟'), [
+          base(c),
+          t('Switch to ', 'تغییر به  ') + gateways[plan],
+        ])
       endpointOptions(c, { plan, clearBaseUrl: true })
     }
   }
@@ -268,7 +438,7 @@ export async function start(
     const r = await busy(t('Checking connection', 'بررسی اتصال'), () => check(c))
     if (!r.ok) throw Error(base(c) + '/v1 · ' + r.message)
     verified = base(c) + key(c)
-    live = r.message
+    live = translated(r.message)
     if (autoSelect && !c.model) choose(c, catalogue(c)[0])
   }
   async function auth() {
@@ -277,7 +447,7 @@ export async function start(
       await confirm(t('Use environment key?', 'استفاده از کلید محیطی؟'), [
         base(c) + '/v1',
         'GCAT_API_KEY / GCAT_KEY',
-        'Unset it to replace a saved key.',
+        t('Unset it to replace a saved key.', 'برای تغییر کلید ذخیره‌شده متغیر محیطی را پاک کنید.'),
       ])
       return validate(false)
     }
@@ -342,14 +512,14 @@ export async function start(
           m,
           m,
           c.favorites.includes(m)
-            ? '★ Favorite'
+            ? t('★ Favorite', '★ علاقه‌مندی')
             : c.recent.includes(m)
-              ? 'Recent'
+              ? t('Recent', 'اخیر')
               : m.startsWith('gcat-')
                 ? 'G-CAT'
                 : m.includes('/')
                   ? m.split('/')[0]
-                  : 'Other',
+                  : t('Other', 'سایر'),
         ]),
         ['!custom', t('Enter another model ID', 'ورود شناسه مدل دیگر')],
       ],
@@ -359,7 +529,7 @@ export async function start(
         ...(id && !c.tools.includes(id)
           ? [t('Override for an inactive tool', 'مدل ابزار غیرفعال')]
           : []),
-        'Current  ' + (small ? c.smallModel : id ? modelFor(c, id) : c.model),
+        t('Current  ', 'فعلی  ') + (small ? c.smallModel : id ? modelFor(c, id) : c.model),
       ],
       true,
       small ? c.smallModel || '!reset' : id ? c.overrides[id] || '!reset' : c.model,
@@ -370,7 +540,7 @@ export async function start(
       return
     }
     const m = selected === '!custom' ? await input('Model ID') : selected
-    if (!models.includes(m)) throw Error('Select a listed model ID')
+    if (!models.includes(m)) throw Error(t('Select a listed model ID', 'مدلی از فهرست انتخاب کنید'))
     if (small) c.smallModel = validModel(m)
     else choose(c, m, id)
   }
@@ -435,7 +605,7 @@ export async function start(
     let syncMcp = false
     for (let step = 0; step < 7; ) {
       try {
-        if (step === 0) await language()
+        if (step === 0 && !flags.lang) await language()
         if (step === 1) await endpoint()
         if (step === 2) await auth()
         if (step === 3) {
@@ -445,7 +615,7 @@ export async function start(
               ['main', t('Choose primary model', 'انتخاب مدل اصلی')],
               ['both', t('Choose primary and lightweight models', 'انتخاب مدل اصلی و سبک')],
             ],
-            [live || 'Offline'],
+            [live || t('Offline', 'آفلاین')],
           )
           await pick()
           if (m === 'both') await pick(undefined, true)
@@ -455,20 +625,21 @@ export async function start(
           const selection = await ask({
             title: t('Select tools', 'انتخاب ابزارها'),
             multi: targets,
-            options: ids.map((id) => [id, labels[id], detect(id) || 'Not installed']),
+            options: ids.map((id) => [id, labels[id], detect(id) || t('Not installed', 'نصب نشده')]),
             body: [t('Space toggles each tool', 'با کلید فاصله انتخاب کنید')],
           })
-          if (!selection) throw Error('Select at least one tool')
+          if (!selection) throw Error(t('Select at least one tool', 'حداقل یک ابزار انتخاب کنید'))
           targets = selection.split(',').map(toolId)
         }
         if (step === 5) {
+          targets = await approvedTools(targets)
           await installMissing(targets)
           await credentialChoice(targets)
           if (Object.keys(c.mcpServers).length)
             syncMcp =
               (await menu('MCP', [
-                ['no', 'Skip'],
-                ['yes', 'Sync registered servers'],
+                ['no', t('Skip', 'رد کردن')],
+                ['yes', t('Sync registered servers', 'همگام‌سازی سرورهای ثبت‌شده')],
               ])) === 'yes'
         }
         if (step === 6) {
@@ -477,21 +648,25 @@ export async function start(
               ? [...new Set([...targets, ...c.tools])]
               : targets
           requireModels(c, refresh, true)
-          await apply(plan(c, raw, refresh, syncMcp ? 'both' : 'configure'), undefined, true)
-          if (flags.dryRun) return
+          const ready = await approvedTools(refresh)
+          await apply(verifiedPlan(c, raw, ready, syncMcp ? 'both' : 'configure'), undefined, true)
+          if (flags.dryRun || !targets.length) return
           const next = await menu(
             t('Setup complete', 'راه‌اندازی کامل شد'),
             [
               ['home', t('Open dashboard', 'داشبورد')],
-              ['launch', 'Launch ' + labels[targets[0]]],
-              ['mcp', 'MCP servers'],
-              ['plugins', 'Plugin marketplace'],
-              ['exit', 'Exit'],
+              ['launch', t('Launch ', 'اجرای ') + labels[targets[0]]],
+              ['mcp', t('MCP servers', 'سرورهای MCP')],
+              ['plugins', t('Plugin marketplace', 'بازار افزونه‌ها')],
+              ['exit', t('Exit', 'خروج')],
             ],
             [
               'gcat-helper launch <tool>',
               ...targets.map(
-                (id) => labels[id] + ' · ' + (c.embedded.includes(id) ? 'saved' : credentials[id]),
+                (id) =>
+                  labels[id] +
+                  ' · ' +
+                  (c.embedded.includes(id) ? t('saved', 'ذخیره‌شده') : credentials[id]),
               ),
             ],
           )
@@ -503,7 +678,7 @@ export async function start(
         step++
       } catch (err) {
         if (err === cancel) {
-          if (step === 0 || (step === 6 && raw)) throw cancel
+          if (step === 0 || (step === 1 && flags.lang) || (step === 6 && raw)) throw cancel
           step--
           continue
         }
@@ -513,7 +688,8 @@ export async function start(
       }
     }
   }
-  const message = (e: unknown) => clean(e instanceof Error ? e.message : 'Operation failed', key(c))
+  const message = (e: unknown) =>
+    translated(clean(e instanceof Error ? e.message : 'Operation failed', key(c)))
   async function tool(id: Id) {
     const info = inspect(c, id, !flags.dryRun)
     const op = await menu(
@@ -524,60 +700,94 @@ export async function start(
         ['launch', t('Launch', 'اجرا')],
         ['probe', t('Test connection', 'آزمون اتصال')],
         ['mcp', 'MCP'],
-        ...(id === 'claude' ? [['plugins', 'Plugin marketplace'] as Choice] : []),
+        ...(id === 'claude' ? [['plugins', t('Plugin marketplace', 'بازار افزونه‌ها')] as Choice] : []),
         ['install', t('Install or update', 'نصب یا به‌روزرسانی')],
         ['remove', t('Remove configuration', 'حذف تنظیمات')],
       ],
       [
-        info.version + '  ·  ' + info.configuration,
-        'Model    ' + info.model,
-        'Key      ' + info.credential,
+        translated(info.version) + '  ·  ' + translated(info.configuration),
+        t('Model    ', 'مدل    ') + info.model,
+        t('Key      ', 'کلید      ') + translated(info.credential),
         info.path,
         id === 'codex'
-          ? 'Responses API · run Test before use'
-          : id === 'droid'
-            ? 'Select G-CAT (managed) in /model'
-            : '⚠ Global settings',
+          ? 'codex --profile gcat  ·  /model'
+          : id === 'opencode'
+            ? '/models'
+            : id === 'crush'
+              ? 'Ctrl+L'
+              : '/model',
+        ...(c.tools.includes(id) && missing(c, id).length
+          ? [t('⚠ Unverified default · review before sync', '⚠ مدل پیش‌فرض بررسی نشده است')]
+          : []),
       ],
     )
     if (op === 'plugins') return market()
     if (op === 'mcp') return mcp(id)
-    if (op === 'launch') return external(() => launch(c, id))
+    if (op === 'launch') {
+      const a = await menu(
+        labels[id],
+        [
+          ['go', t('Launch', 'اجرا')],
+          ['sync', t('Refresh models and launch', 'به‌روزرسانی مدل‌ها و اجرا')],
+        ],
+        [age()],
+      )
+      if (a === 'sync') {
+        await validate()
+        if (!(await approvedTools([id])).length) return
+        rememberCatalogue(c, true)
+        await apply(verifiedPlan(c, raw, [id]))
+      }
+      return external(() => launch(c, id))
+    }
     if (op === 'probe') return diagnostics(id)
     if (op === 'install') {
-      await confirm('Install globally?', ['npm install -g ' + packages[id]])
+      await confirm(t('Install globally?', 'برای همهٔ پروژه‌ها نصب شود؟'), [
+        'npm install -g ' + packages[id],
+      ])
       await external(() => install(id, true))
       detect(id, true)
       return
     }
     if (op !== 'remove') await validate()
     if (op === 'model') await pick(id)
-    if (op !== 'remove') requireModels(c, [id])
+    if (op !== 'remove') {
+      requireModels(c, [id])
+      if (!(await approvedTools([id])).length) return
+    }
     if (op === 'configure') {
       await installMissing([id])
       await credentialChoice([id])
     }
-    await apply(plan(c, raw, [id], op === 'remove' ? 'remove' : 'configure'))
+    await apply(op === 'remove' ? plan(c, raw, [id], 'remove') : verifiedPlan(c, raw, [id]))
   }
 
   async function diagnostics(id?: Id) {
     if (id)
-      await confirm('Inference test', [
+      await confirm(t('Inference test', 'آزمون پاسخ‌گویی'), [
         labels[id] + ' / ' + modelFor(c, id),
-        '⚠ Sends a short request that may consume credit.',
+        t(
+          '⚠ Sends a short request that may consume credit.',
+          '⚠ ارسال درخواست کوتاه ممکن است هزینه داشته باشد.',
+        ),
       ])
-    if (flags.dryRun && id) return notice('Dry run', ['Skip inference test'])
+    if (flags.dryRun && id)
+      return notice(t('Dry run', 'پیش‌نمایش'), [
+        t('Skip inference test', 'درخواست آزمایشی ارسال نمی‌شود'),
+      ])
     const r = await busy(t('Running diagnostics', 'بررسی وضعیت'), () => doctor(c, id))
     verified = base(c) + key(c)
-    live = r.gateway
+    live = translated(r.gateway)
     if (id) probed = r.inferenceOk ? '✓ ' + r.inference : '⚠ ' + r.inference
     await notice(
       t('Diagnostics', 'وضعیت اتصال'),
       [
-        r.gateway,
-        r.inference,
+        translated(r.gateway),
+        translated(r.inference),
         'Node ' + r.node,
-        ...r.details.map((d) => d.name + '  ' + d.version + ' · ' + d.configuration),
+        ...r.details.map(
+          (d) => d.name + '  ' + translated(d.version) + ' · ' + translated(d.configuration),
+        ),
       ],
       !r.ok,
     )
@@ -590,7 +800,7 @@ export async function start(
       github: 'https://api.githubcopilot.com/mcp/',
     }
     const op = await menu(
-      'MCP  /  ' + (id ? labels[id] : 'Servers'),
+      'MCP  /  ' + (id ? labels[id] : t('Servers', 'سرورها')),
       [
         ['!add', t('Add server', 'افزودن سرور')],
         ['!preset', t('Public catalogue', 'فهرست عمومی')],
@@ -607,21 +817,21 @@ export async function start(
       true,
     )
     if (op === '!sync') {
-      if (!targets.length) throw Error('Configure a tool first')
+      if (!targets.length) throw Error(t('Configure a tool first', 'ابتدا یک ابزار را پیکربندی کنید'))
       return apply(plan(c, raw, targets, 'sync'))
     }
     let name = op
     if (op === '!preset') {
-      name = await menu('Public MCP servers', Object.entries(presets), [
-        'Separate authentication may be required.',
+      name = await menu(t('Public MCP servers', 'سرورهای عمومی MCP'), Object.entries(presets), [
+        t('Separate authentication may be required.', 'ممکن است به ورود جداگانه نیاز باشد.'),
       ])
-      if (c.mcpServers[name]) throw Error('Already registered')
+      if (c.mcpServers[name]) throw Error(t('Already registered', 'قبلاً ثبت شده است'))
       c.mcpServers[name] = { type: 'remote', url: presets[name] }
     } else {
       const add = op === '!add'
       if (add) {
         name = serverName(await input('Server name'))
-        if (c.mcpServers[name]) throw Error('Already registered')
+        if (c.mcpServers[name]) throw Error(t('Already registered', 'قبلاً ثبت شده است'))
       }
       const current = c.mcpServers[name]
       const action = add
@@ -635,19 +845,31 @@ export async function start(
           ])
       if (action === 'edit') {
         const kind = await menu(
-          'Transport',
+          t('Transport', 'روش اتصال'),
           [
-            ['remote', 'Remote HTTP'],
-            ['local', 'Local stdio'],
+            ['remote', t('Remote HTTP', 'راه دور با HTTP')],
+            ['local', t('Local stdio', 'محلی با stdio')],
           ],
-          ['⚠ Only enable a trusted server.', 'Credentials here are saved in plain text.'],
+          [
+            t('⚠ Only enable a trusted server.', '⚠ فقط سرور مورد اعتماد را فعال کنید.'),
+            t('Credentials here are saved in plain text.', 'اطلاعات ورود بدون رمزگذاری ذخیره می‌شود.'),
+          ],
         )
         const dict = async (title: string) => {
-          const s = await input(title, ['Optional JSON object · blank keeps existing values'], true)
+          const s = await input(
+            title,
+            [
+              t(
+                'Optional JSON object · blank keeps existing values',
+                'شیء JSON اختیاری است. برای حفظ مقادیر قبلی خالی بگذارید.',
+              ),
+            ],
+            true,
+          )
           try {
             return s ? JSON.parse(s) : undefined
           } catch {
-            throw Error('Invalid JSON')
+            throw Error(t('Invalid JSON', 'دادهٔ JSON نامعتبر است'))
           }
         }
         if (kind === 'remote')
@@ -659,7 +881,7 @@ export async function start(
           })
         else {
           const command = await input(
-            'Command',
+            t('Command', 'دستور'),
             [],
             false,
             current?.type === 'local' ? current.command : '',
@@ -669,7 +891,7 @@ export async function start(
           try {
             args = rawArgs ? JSON.parse(rawArgs) : current?.type === 'local' ? current.args : []
           } catch {
-            throw Error('Invalid arguments')
+            throw Error(t('Invalid arguments', 'آرگومان‌ها نامعتبرند'))
           }
           c.mcpServers[name] = validateServer({
             type: 'local',
@@ -688,7 +910,7 @@ export async function start(
     await apply(plan(c, raw, targets, 'sync', name), 'MCP / ' + name)
   }
   async function market() {
-    const available = await busy('Claude Code / Plugins', plugins)
+    const available = await busy(t('Claude Code / Plugins', 'افزونه‌های Claude Code'), plugins)
     const op = await menu(
       t('Plugin marketplace', 'افزونه‌ها'),
       [
@@ -696,7 +918,7 @@ export async function start(
         ['!gcat', t('Register G-CAT marketplace', 'افزودن بازار جی‌کت')],
         ...available.map<Choice>((p) => [p.id, p.id, p.state]),
       ],
-      ['Claude Code · user scope'],
+      [t('Claude Code · user scope', 'افزونه‌های کاربر در Claude Code')],
       true,
     )
     let action = 'register',
@@ -709,11 +931,14 @@ export async function start(
         : ['install']
       action = await menu(
         id,
-        ops.map((x) => [x, x]),
+        ops.map((x) => [x, translated(x)]),
         [p.state, p.description, 'Source · ' + id.split('@')[1]],
       )
     }
-    await confirm('Claude Code / ' + action, [id, 'Only install plugins from trusted sources.'])
+    await confirm('Claude Code / ' + action, [
+      id,
+      t('Only install plugins from trusted sources.', 'افزونه‌ها را فقط از منابع معتبر نصب کنید.'),
+    ])
     await external(() => changePlugin(action, id))
   }
   async function page(p: string): Promise<void> {
@@ -725,7 +950,14 @@ export async function start(
         await auth()
         await reconcileModels()
         break
+      case 'english':
+        c.lang = 'en'
+        return apply(plan(c, raw))
       case 'language':
+        return preferences()
+      case 'rtl-enable':
+        return setupRtl(flags.local)
+      case 'calibrate':
         await language()
         return apply(plan(c, raw))
       case 'account': {
@@ -736,11 +968,17 @@ export async function start(
             ['endpoint', t('Change endpoint', 'تغییر نشانی')],
             ['revoke', t('Forget saved key', 'پاک کردن کلید')],
           ],
-          [base(c), masked(c)],
+          [base(c), credential()],
         )
         if (a === 'revoke') {
           live = ''
-          return apply(revoke(c, raw), 'Forget key and disconnect tools using saved copies')
+          return apply(
+            revoke(c, raw),
+            t(
+              'Forget key and disconnect tools using saved copies',
+              'پاک کردن کلید و قطع اتصال ابزارهای دارای نسخهٔ ذخیره‌شده',
+            ),
+          )
         }
         if (a === 'endpoint') await endpoint()
         await auth()
@@ -754,17 +992,21 @@ export async function start(
             ['main', t('Primary model', 'مدل اصلی')],
             ['small', t('Lightweight model', 'مدل سبک')],
             ['favorites', t('Favorites', 'علاقه‌مندی‌ها')],
-            ['refresh', t('Refresh catalogue', 'تازه‌سازی')],
+            ['browse', t('Browse and verify', 'مشاهده و بررسی مدل‌ها')],
+            ['offline', t('Browse saved catalogue', 'مشاهدهٔ آفلاین')],
+            ['refresh', t('Refresh and sync tools', 'به‌روزرسانی فهرست ابزارها')],
           ],
-          [c.model || 'Auto', c.smallModel || '—'],
+          [c.model || t('Auto', 'خودکار'), c.smallModel || '—', age()],
         )
+        if (a === 'browse' || a === 'offline') return browse(a === 'offline')
         if (a === 'refresh') {
           await validate()
-          return apply(plan(c, raw))
+          rememberCatalogue(c, true)
+          return apply(verifiedPlan(c, raw, await approvedTools(c.tools)))
         }
         if (a === 'favorites') {
           const result = await ask({
-            title: 'Favorites',
+            title: t('Favorites', 'علاقه‌مندی‌ها'),
             search: true,
             multi: c.favorites,
             options: catalogue(c).map((m) => [m, m]),
@@ -779,7 +1021,11 @@ export async function start(
       case 'tools': {
         const selected = await menu(
           t('Coding tools', 'ابزارهای کدنویسی'),
-          ids.map((id) => [id, labels[id], detect(id) ? status(c, id) : 'Install']),
+          ids.map((id) => [
+            id,
+            labels[id],
+            detect(id) ? translated(status(c, id)) : t('Install', 'نصب'),
+          ]),
         )
         try {
           return await tool(toolId(selected))
@@ -801,20 +1047,30 @@ export async function start(
         if (a === 'doctor') return diagnostics()
         if (a !== 'restore') return diagnostics(toolId(a))
         const backups = listBackups()
-        if (!backups.length) return notice('Recovery', ['No backups yet'])
+        if (!backups.length)
+          return notice(t('Recovery', 'بازیابی'), [t('No backups yet', 'نسخهٔ پشتیبانی وجود ندارد')])
         const id = await menu(
-          'Restore backup',
+          t('Restore backup', 'بازیابی پشتیبان'),
           backups.map((b) => [b, b.slice(0, 23), b.slice(-6)]),
-          ['Restores the affected files, including old credentials.'],
+          [
+            t(
+              'Restores the affected files, including old credentials.',
+              'فایل‌ها به همراه کلیدهای قبلی بازیابی می‌شوند.',
+            ),
+          ],
         )
-        return apply(backup(id), 'Restore / ' + id.slice(0, 23))
+        return apply(backup(id), t('Restore / ', 'بازیابی / ') + id.slice(0, 23))
       }
       case 'exit':
         quit = true
         return
     }
     requireModels(c, c.tools, true)
-    await apply(plan(c, raw, c.tools), undefined, p === 'key' || p === 'account')
+    await apply(
+      verifiedPlan(c, raw, await approvedTools(c.tools)),
+      undefined,
+      p === 'key' || p === 'account',
+    )
   }
   try {
     ids.forEach((id) => detect(id))
@@ -836,19 +1092,24 @@ export async function start(
               ['mcp', t('MCP servers', 'سرورها')],
               ['plugins', t('Plugin marketplace', 'افزونه‌ها')],
               ['diagnostics', t('Diagnostics and recovery', 'بررسی و بازیابی')],
-              ['language', 'Language / English'],
+              ['language', t('Persian, RTL and language', 'فارسی و راست‌چین'), 'English'],
               ['welcome', t('Run setup again', 'راه‌اندازی دوباره')],
               ['exit', t('Exit', 'خروج')],
             ],
             [
-              base(c) + '   ' + masked(c),
-              (c.model || 'Auto') + '   ' + connection(),
-              '',
+              base(c) + '   ' + credential(),
+              (c.model || t('Auto', 'خودکار')) + '   ' + connection(),
+              age(),
               ...ids.map(
                 (id) =>
                   labels[id].padEnd(16) +
-                  (detect(id) || 'Not installed').padEnd(17) +
-                  (c.tools.includes(id) ? status(c, id) : '—'),
+                  (detect(id) === 'installed'
+                    ? t('Installed', 'نصب شده')
+                    : detect(id) || t('Not installed', 'نصب نشده')
+                  ).padEnd(17) +
+                  (c.tools.includes(id)
+                    ? translated(status(c, id)) + (missing(c, id).length ? ' ⚠' : '')
+                    : '—'),
               ),
             ],
           )
