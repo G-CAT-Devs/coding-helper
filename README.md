@@ -2,19 +2,19 @@
 
 Manage Claude Code, Codex, OpenCode, Crush and Factory Droid from one terminal. The helper also manages MCP servers, Claude plugins and recoverable configuration changes.
 
-[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/persian.png)
+[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/persian.png)
 
-![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.1.0/docs/dashboard.png)
+![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.2.0-rc.1/docs/dashboard.png)
 
 ## Start
 
-Use Node.js 18 or newer. Run `npx @g-cat/coding-helper` or install globally with `npm install -g @g-cat/coding-helper`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
+Use Node.js 18 or newer. Run `npx @g-cat/coding-helper@1.2.0-rc.1` or install globally with `npm install -g @g-cat/coding-helper@1.2.0-rc.1`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
 
 First launch guides you through language, endpoint, key, models and tools. Use arrows to navigate, Enter to confirm, Space to toggle, / to filter, Esc to return and PgUp/PgDn to scroll details. Press ? for help. New interactive profiles start in Persian compatibility mode. Select the sample that reads correctly, or choose English. Existing profiles keep their preference. Press E on the Persian dashboard or run `gcat-helper lang set en` to recover. Recheck display order with `gcat-helper lang calibrate`. Automation, JSON and command names remain in English. Screenshots show a loopback test catalogue.
 
 ## Which models will I see?
 
-The helper shows the active gateway catalogue. Each tool receives only the subset verified for its protocol and tool calls. Version 1.1.0 ships with **no pre-approved model IDs** pending real gateway qualification. Existing unverified settings stay in place until reviewed. New setup offers verification or skipping a tool. Skipping all tools still lets you save the account. A tool's own entries and organization policies remain in effect.
+The helper shows the active gateway catalogue. Each tool receives only the subset verified for its protocol and tool calls. This candidate ships with **no pre-approved model IDs** pending real gateway qualification. Existing unverified settings stay in place until reviewed. New setup offers verification or skipping a tool. Skipping all tools still lets you save the account. A tool's own entries and organization policies remain in effect.
 
 1. Open Models → Browse and verify, or run `gcat-helper models --tool opencode`. Pick an ID returned by your gateway.
 2. For an unverified model, confirm the one-request test only if you agree to possible charges. The CLI equivalent is `gcat-helper models verify --tool opencode --model <id> --allow-billable`. The test requests a streamed, synthetic tool call and never executes it. It checks one protocol shape. Real sessions, prices, quotas and future access can differ.
@@ -155,6 +155,6 @@ The bundled G-CAT marketplace contains setup, diagnostics, models and MCP skills
 
 ## Development
 
-Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2 and v1.0.3. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/RELEASING.md).
+Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2, v1.0.3 and v1.1.0. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/RELEASING.md).
 
 MIT © G-CAT
