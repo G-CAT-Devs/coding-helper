@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0-rc.2 (unreleased)
+## 1.2.0-rc.2 (2026-12-31)
 
 - Diagnose Persian display and typing before login. Review local Windows repairs and undo them using the repair ID.
 - Bundle DejaVu Sans Mono 2.37 with its license. Offer the pinned OpenCode CLI when missing and restore missing owned renderer assets.
