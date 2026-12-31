@@ -1,9 +1,11 @@
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { save, type Config, type Id } from './config.js'
 import { documentValue, edit, hash, home, read, Transaction } from './storage.js'
-import { guidance, managedFile, profile } from './managed.js'
+import { guidance, managedFile, profile, fileMatches } from './managed.js'
 import { paths, detect } from './tools.js'
+import { supportedOpenCode } from './opencode-persian.js'
 
 function guide(id: Id) {
   switch (id) {
@@ -17,8 +19,12 @@ function guide(id: Id) {
       return join(home(), 'opencode-persian.md')
   }
 }
-export const preferenceFiles = () =>
-  ['claude', 'crush', 'droid', 'opencode'].map((id) => guide(id as Id))
+const directory = () => join(home(), 'gcat-persian')
+const assets = ['package.json', 'index.js', 'tui.js']
+export const preferenceFiles = () => [
+  ...['claude', 'crush', 'droid', 'opencode'].map((id) => guide(id as Id)),
+  ...assets.map((name) => join(directory(), name)),
+]
 function alterList(tx: Transaction, path: string, key: string, change: (items: any[]) => void) {
   const raw = tx.get(path)
   const arr = documentValue(path, raw)[key] ?? []
@@ -43,8 +49,13 @@ function alterList(tx: Transaction, path: string, key: string, change: (items: a
 export function replies(cfg: Config, raw: string | null, id: Id, on: boolean) {
   const c = structuredClone(cfg),
     tx = new Transaction()
+  if (c.rtl?.engine === 'gcat' && id === 'opencode' && !on) c.rtl.addedReplies = false
+  changeReplies(tx, c, id, on)
+  return save(tx, c, raw)
+}
+function changeReplies(tx: Transaction, c: Config, id: Id, on: boolean) {
   const active = c.replies?.includes(id) ?? false
-  if (on === active) return tx
+  if (on === active) return
   c.replies = on ? [...(c.replies ?? []), id] : c.replies!.filter((t) => t !== id)
   if (id === 'codex') {
     if (!c.pickers?.codex) throw Error('Configure the G-CAT Codex profile first.')
@@ -90,10 +101,13 @@ export function replies(cfg: Config, raw: string | null, id: Id, on: boolean) {
       tx.fields.push(name)
     } else managedFile(tx, c, name, path, on ? guidance + '\n' : null)
   }
-  return save(tx, c, raw)
 }
 export const pluginName = 'opencode-rtl@1.0.0'
 export function rtl(cfg: Config, raw: string | null, on: boolean, local?: string) {
+  if (cfg.rtl?.engine === 'gcat') {
+    if (!on) return persianMode(cfg, raw, false)
+    throw Error('Disable G-CAT Persian first.')
+  }
   const tx = new Transaction(),
     c = structuredClone(cfg),
     path = paths('opencode')
@@ -160,4 +174,157 @@ export function rtl(cfg: Config, raw: string | null, on: boolean, local?: string
     c.rtl = { path, expected: hash(plugin) }
   })
   return save(tx, c, raw)
+}
+
+function bundle() {
+  // The local directory loader on Windows needs a root entry. No server hooks.
+  return [
+    JSON.stringify({ name: 'gcat-persian', type: 'module', private: true }) + '\n',
+    "export default { id: 'gcat.persian', async setup() {} }\n",
+    readFileSync(new URL('./persian-tui.js', import.meta.url), 'utf8'),
+  ]
+}
+const conflict = 'Existing RTL plugin found. Keep only one enabled.'
+const changed = 'OpenCode Persian configuration changed externally. Review the plugin and instructions.'
+function isRTL(entry: any) {
+  const target = typeof entry === 'string' ? entry : entry?.package
+  return (
+    typeof target === 'string' &&
+    /(?:^|[\\/])(?:opencode-rtl(?:-fa)?|gcat-persian)(?:@|[\\/.]|$)/i.test(target)
+  )
+}
+function pluginConflict(path: string, items: any[], cfg: Config) {
+  if (!Array.isArray(items)) return changed
+  const old = cfg.rtl
+  const matches = items.filter((item) => hash(item) === old?.expected)
+  if (old && (old.path !== path || matches.length !== 1)) return changed
+  if (items.some((x) => hash(x) !== old?.expected && isRTL(x))) return conflict
+  // User-wide plugins and per-project registrations can stack in OpenCode 2.
+  const dirs = new Set([dirname(path)])
+  for (const name of ['opencode.json', 'opencode.jsonc']) {
+    const other = join(dirname(path), name)
+    if (other === path || !existsSync(other)) continue
+    const plugins = documentValue(other, read(other)).plugins
+    if (Array.isArray(plugins) && plugins.some(isRTL)) return conflict
+  }
+  let dir = process.cwd()
+  for (;;) {
+    dirs.add(join(dir, '.opencode'))
+    for (const base of [dir, join(dir, '.opencode')]) {
+      for (const name of ['opencode.json', 'opencode.jsonc']) {
+        const file = join(base, name)
+        if (file === path || !existsSync(file)) continue
+        const plugins = documentValue(file, read(file)).plugins
+        if (Array.isArray(plugins) && plugins.some(isRTL)) return conflict
+      }
+    }
+    if (existsSync(join(dir, '.git')) || dirname(dir) === dir) break
+    dir = dirname(dir)
+  }
+  for (const base of dirs) {
+    const folder = join(base, 'plugins')
+    if (existsSync(folder) && readdirSync(folder).some(isRTL)) return conflict
+  }
+}
+function checkGuide(c: Config, doc: any) {
+  if (!c.replies?.includes('opencode')) return
+  const f = guide('opencode')
+  if (
+    !fileMatches(c, 'opencode Persian replies', f) ||
+    !Array.isArray(doc.instructions) ||
+    doc.instructions.filter((x: unknown) => x === f).length !== 1
+  )
+    throw Error(changed)
+}
+export function persianMode(cfg: Config, raw: string | null, on: boolean) {
+  const c = structuredClone(cfg),
+    tx = new Transaction(),
+    path = paths('opencode')
+  const active = c.rtl?.engine === 'gcat'
+  if (!on && !active) return tx
+  if (on && detect('opencode', true) !== supportedOpenCode)
+    throw Error(
+      'Persian mode requires OpenCode ' +
+        supportedOpenCode +
+        '. Check PATH or update with the original installer.',
+    )
+  const dir = directory()
+  if (
+    existsSync(dir) &&
+    (!lstatSync(dir).isDirectory() || readdirSync(dir).some((x) => !assets.includes(x)))
+  )
+    throw Error('Review unmanaged files in ' + dir)
+  const doc = documentValue(path, tx.get(path))
+  if (on) {
+    const error = pluginConflict(path, doc.plugins ?? [], c)
+    if (error) throw Error(error)
+    checkGuide(c, doc)
+    const files = bundle()
+    assets.forEach((name, i) => managedFile(tx, c, 'Persian ' + name, join(dir, name), files[i]))
+  }
+  const addedReplies = c.rtl?.addedReplies || !c.replies?.includes('opencode')
+  alterList(tx, path, 'plugins', (items) => {
+    const old = c.rtl
+    const i = old ? items.findIndex((x) => hash(x) === old.expected) : -1
+    if (
+      old &&
+      (old.path !== path || i < 0 || items.filter((x) => hash(x) === old.expected).length !== 1)
+    )
+      throw Error(changed)
+    if (!on) {
+      items.splice(i, 1)
+      delete c.rtl
+    } else {
+      const entry = { package: dir }
+      items[i < 0 ? items.length : i] = entry
+      c.rtl = { path, expected: hash(entry), engine: 'gcat', addedReplies }
+    }
+  })
+  if (on || cfg.rtl?.addedReplies) changeReplies(tx, c, 'opencode', on)
+  if (!on) for (const name of assets) managedFile(tx, c, 'Persian ' + name, join(dir, name), null)
+  return save(tx, c, raw)
+}
+export function persianStatus(c: Config, diagnose = false) {
+  const installed = detect('opencode', true)
+  const active = c.rtl?.engine === 'gcat'
+  const path = paths('opencode'),
+    doc = documentValue(path, read(path))
+  const problems: string[] = []
+  if (installed !== supportedOpenCode)
+    problems.push(
+      'Persian mode requires OpenCode ' +
+        supportedOpenCode +
+        '. Check PATH or update with the original installer.',
+    )
+  const error = pluginConflict(path, doc.plugins ?? [], c)
+  if (error) problems.push(error)
+  if (active) {
+    const files = bundle()
+    assets.forEach((name, i) => {
+      const file = join(directory(), name)
+      if (!fileMatches(c, 'Persian ' + name, file)) problems.push('Missing or changed ' + basename(file))
+      else if (read(file) !== files[i]) problems.push('Update available. Enable again.')
+    })
+    try {
+      checkGuide(c, doc)
+    } catch {
+      problems.push(changed)
+    }
+  }
+  return {
+    state: problems.length ? 'needs attention' : active ? 'configured' : c.rtl ? 'legacy' : 'off',
+    installed: installed || 'not installed',
+    supported: supportedOpenCode,
+    persianReplies: !!c.replies?.includes('opencode'),
+    problems,
+    ...(diagnose
+      ? {
+          configuration: path,
+          plugin: directory(),
+          next: active
+            ? 'Restart opencode and run /gcat-rtl. Use /gcat-rtl off for temporary recovery.'
+            : 'gcat-helper persian enable opencode --yes',
+        }
+      : {}),
+  }
 }

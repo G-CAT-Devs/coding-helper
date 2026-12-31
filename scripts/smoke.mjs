@@ -1,9 +1,10 @@
 import { frames } from './stream-fixtures.mjs'
 // Run via npm run smoke. The only network dependency is the public npm registry.
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { execFileSync } from 'node:child_process'
@@ -49,6 +50,7 @@ try {
   }
   console.log(version, packed.files.length, 'files', packed.integrity)
   const fixtures = {
+    '1.1.0': 'Tw0wlFHY60jZVNr/+37vWcCkensBPmt8/e6DDYQM/+VJ2drYkHMkM7F+T0ilpnlsMMbdRYPubRhbMKbQ1nNkkQ==',
     '1.0.3': 'UNnSvgDqh/SUBELzk+sFxtC4JewztU28Dfjp60Jc2cWDLR2VrCQfmNdzAgdS93pUWyBwuB5VqjBNgzdQJIgm6w==',
     '1.0.0': 'p30w72I9BNIbfv/zVKf4NTOtBDLsb9aT8wpcadR4pSE8/jCTUkTB+2p1DsNaUadJ3zlVMZ+vGfaaSi4EpAZ+qA==',
     '1.0.2': '9K2R4TL8roSzgfslWHdlvCqhM2ARP6D5eI+TkErpb7p/drJjR6DVCDVTK3VQ7+9MvNSEuRDlI/+S9wRyXNdhBA==',
@@ -98,6 +100,16 @@ try {
       return output.trim()
     }
     const run = async (...args) => JSON.parse(await cli('gcat-helper', ...args, '--json'))
+    if (!upgrade || upgrade === '1.1.0') {
+      const oc = join(home, 'opencode mock')
+      const meta = join(oc, 'node_modules', '@opencode', 'cli')
+      mkdirSync(meta, { recursive: true })
+      writeFileSync(join(meta, 'package.json'), '{"version":"2.7.0"}')
+      writeFileSync(join(oc, process.platform === 'win32' ? 'opencode.cmd' : 'opencode'), '', {
+        mode: 0o700,
+      })
+      env.PATH = oc + (process.platform === 'win32' ? ';' : ':') + env.PATH
+    }
     const setup = () =>
       run('configure', 'codex', 'opencode', 'claude', 'crush', 'droid', '--base-url', url)
     const config = join(home, 'helper', 'config.json')
@@ -133,12 +145,28 @@ try {
       )
       install(previous)
       assert.equal(await cli('gchelper', '--version'), upgrade)
-      await setup()
+      if (upgrade === '1.1.0') {
+        await run('auth', '--base-url', url)
+        await run('rtl', 'enable', 'opencode', '--yes')
+      } else await setup()
     }
     const oldFiles = snapshot()
     install(candidate)
     assert.match(await cli('gcat-helper', '--help'), /Usage:/)
     assert.equal(await cli('gchelper', '--version'), version)
+    if (!upgrade || upgrade === '1.1.0') {
+      const enable = () => run('persian', 'enable', 'opencode', '--yes')
+      const first = await enable()
+      assert.ok(first.backup)
+      assert.deepEqual((await enable()).files, [])
+      const info = await run('persian', 'doctor', 'opencode')
+      assert.equal(info.state, 'configured')
+      const main = join(info.plugin, 'tui.js')
+      assert.equal((await import(pathToFileURL(main))).default.id, 'gcat.persian.cli')
+      await run('backup', 'restore', first.backup, '--yes')
+      assert.equal(existsSync(main), false)
+      assert.deepEqual(snapshot(), oldFiles)
+    }
     if (!upgrade) await run('auth', '--base-url', url)
     assert.equal((await run('status')).endpoint, url + '/v1')
     const verifications = []

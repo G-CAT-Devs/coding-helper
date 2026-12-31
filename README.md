@@ -2,19 +2,19 @@
 
 Manage Claude Code, Codex, OpenCode, Crush and Factory Droid from one terminal. The helper also manages MCP servers, Claude plugins and recoverable configuration changes.
 
-[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/persian.png)
+[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/persian.png)
 
-![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.1.0/docs/dashboard.png)
+![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.2.0-rc.1/docs/dashboard.png)
 
 ## Start
 
-Use Node.js 18 or newer. Run `npx @g-cat/coding-helper` or install globally with `npm install -g @g-cat/coding-helper`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
+Use Node.js 18 or newer. Run `npx @g-cat/coding-helper@1.2.0-rc.1` or install globally with `npm install -g @g-cat/coding-helper@1.2.0-rc.1`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
 
 First launch guides you through language, endpoint, key, models and tools. Use arrows to navigate, Enter to confirm, Space to toggle, / to filter, Esc to return and PgUp/PgDn to scroll details. Press ? for help. New interactive profiles start in Persian compatibility mode. Select the sample that reads correctly, or choose English. Existing profiles keep their preference. Press E on the Persian dashboard or run `gcat-helper lang set en` to recover. Recheck display order with `gcat-helper lang calibrate`. Automation, JSON and command names remain in English. Screenshots show a loopback test catalogue.
 
 ## Which models will I see?
 
-The helper shows the active gateway catalogue. Each tool receives only the subset verified for its protocol and tool calls. Version 1.1.0 ships with **no pre-approved model IDs** pending real gateway qualification. Existing unverified settings stay in place until reviewed. New setup offers verification or skipping a tool. Skipping all tools still lets you save the account. A tool's own entries and organization policies remain in effect.
+The helper shows the active gateway catalogue. Each tool receives only the subset verified for its protocol and tool calls. This candidate ships with **no pre-approved model IDs** pending real gateway qualification. Existing unverified settings stay in place until reviewed. New setup offers verification or skipping a tool. Skipping all tools still lets you save the account. A tool's own entries and organization policies remain in effect.
 
 1. Open Models → Browse and verify, or run `gcat-helper models --tool opencode`. Pick an ID returned by your gateway.
 2. For an unverified model, confirm the one-request test only if you agree to possible charges. The CLI equivalent is `gcat-helper models verify --tool opencode --model <id> --allow-billable`. The test requests a streamed, synthetic tool call and never executes it. It checks one protocol shape. Real sessions, prices, quotas and future access can differ.
@@ -32,11 +32,29 @@ Selectors show the last applied list. The public gateway cannot currently supply
 
 Use `models --offline` to see the last saved list and age. The cache and local tests are specific to the gateway and key. A plain `models` lookup remains read-only. Use `models sync` to save a fresh list, or `launch opencode --refresh-models` to synchronize before starting. A failed refresh leaves files unchanged. Plain launch uses existing settings. Offline lists cannot authorize new setup.
 
-## Persian replies and OpenCode RTL
+## One-click Persian for OpenCode
+
+With the npm installation of **OpenCode 2.7.0**, press **P** (or **ح** on the Persian keyboard) on the first screen or dashboard. You can also choose **Enable Persian in OpenCode** under Tools → OpenCode. This applies to all your OpenCode projects. Restart `opencode` normally or use your existing helper launcher. Setup works offline without a G-CAT account. It leaves provider, model and credential settings alone.
+
+The helper installs its bundled display plugin in the private helper directory and asks for natural Iranian Persian explanations. Explicit language requests take precedence. The plugin redraws Persian text in the prompt, submitted messages and streamed replies. It keeps the original text in OpenCode, including code blocks, identifiers and commands. For logical Unicode use OpenCode's built-in copy actions. A terminal's own screen selection may copy displayed forms. Font spacing can leave gaps between letters, particularly in Windows Terminal.
+
+```sh
+gcat-helper persian enable opencode --dry-run
+gcat-helper persian enable opencode --yes
+gcat-helper persian status opencode
+gcat-helper persian doctor opencode
+gcat-helper persian disable opencode --yes
+```
+
+Inside OpenCode, use `/gcat-rtl` to check the sample and `/gcat-rtl off` or `/gcat-rtl on` to change rendering for one session. The helper reports the installed configuration. Check the actual display in your terminal. Unsupported OpenCode versions pause rendering. Run the doctor after upgrading. Older npm 2.x installations can choose a separate update from the helper.
+
+Enabling replaces a matching helper-managed legacy RTL entry and saves a private backup. Disable removes the managed plugin and the reply preference it added. Independently enabled replies remain. To reinstate your old plugin, restore the original backup. Review conflicting or externally edited settings before retrying. See [visual checks and remaining limitations](docs/rtl/README.md).
+
+## Advanced language settings
 
 The **Persian, RTL and language** menu controls three separate preferences. `gcat-helper language replies fa --tool claude` asks for natural Iranian Persian explanations with literal code, commands and logs. Replace `fa` with `off` to undo. These personal instructions affect all projects in that client. The helper uses a Claude rule, a private OpenCode instructions file, marked sections in personal Crush and Droid guidance, or the G-CAT Codex profile. It never edits project instructions. Individual models may ignore preferences.
 
-OpenCode 2 users can opt into [opencode-rtl 1.0.0](https://github.com/razavioo/opencode-rtl) with `gcat-helper rtl enable opencode` or supply `--local <built-directory>` for [opencode-rtl-fa](https://github.com/mortezahonar/opencode-rtl-fa). Review the third-party code first. OpenCode loads it with access to conversations and it can rewrite assistant streams. The configured options leave user input, shell environment, digits and tool output alone. Review with `--dry-run`, use `--yes` only for trusted automation, and restart OpenCode. Keep only one RTL plugin active. `gcat-helper rtl disable opencode` removes the managed entry. Plugin downloads and user-installed copies are independent of configuration rollback.
+Under **Advanced RTL plugins**, OpenCode 2 users can still opt into [opencode-rtl 1.0.0](https://github.com/razavioo/opencode-rtl) with `gcat-helper rtl enable opencode` or supply `--local <built-directory>` for [opencode-rtl-fa](https://github.com/mortezahonar/opencode-rtl-fa). These third-party plugins can read conversations and rewrite assistant streams. They leave the live composer unchanged. Keep only one RTL plugin active. Review with `--dry-run` and use `--yes` only for trusted automation. `gcat-helper rtl disable opencode` removes the managed entry. Plugin downloads and user-installed copies are independent of configuration rollback.
 
 The wizard previews global changes. Installing tools with npm, registering marketplaces and managing plugins are separate operations with their own prompts. They are outside configuration rollback.
 
@@ -137,6 +155,6 @@ The bundled G-CAT marketplace contains setup, diagnostics, models and MCP skills
 
 ## Development
 
-Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2 and v1.0.3. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/RELEASING.md).
+Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2, v1.0.3 and v1.1.0. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/RELEASING.md).
 
 MIT © G-CAT

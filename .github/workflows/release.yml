@@ -18,9 +18,14 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Require a matching stable release tag
+      - name: Require a matching stable or release candidate tag
+        id: channel
         run: |
-          node -e "const v=require('./package.json').version; if (!/^\d+\.\d+\.\d+$/.test(v) || 'v'+v !== process.env.GITHUB_REF_NAME) process.exit(1)"
+          node <<'NODE' >> "$GITHUB_OUTPUT"
+          const v = require('./package.json').version
+          if (!/^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$/.test(v) || 'v'+v !== process.env.GITHUB_REF_NAME) process.exit(1)
+          console.log('tag=' + (v.includes('-rc.') ? 'next' : 'latest'))
+          NODE
       - run: npm ci
       - run: npm run lint
       - run: npm test
@@ -30,4 +35,4 @@ jobs:
       - name: Publish the tested tarball using OIDC
         run: |
           version=$(node -p "require('./package.json').version")
-          npm publish "./g-cat-coding-helper-$version.tgz" --access public --provenance --ignore-scripts
+          npm publish "./g-cat-coding-helper-$version.tgz" --tag "${{ steps.channel.outputs.tag }}" --access public --provenance --ignore-scripts

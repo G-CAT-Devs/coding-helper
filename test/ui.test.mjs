@@ -87,3 +87,22 @@ test('plugin catalogue contains four local skills, dry run skips CLI invocation'
   assert.match(changePlugin('register', 'gcat', true), /gcat-coding-plugins/)
   assert.throws(() => changePlugin('install', 'bad & whoami', true))
 })
+
+test('one press of P from either keyboard layout enables Persian without intercepting typed input', async () => {
+  for (const key of ['p', 'P', 'ح']) {
+    const s = await screen({
+      title: 'OpenCode',
+      options: [
+        ['models', 'Models'],
+        ['persian-enable', 'Persian'],
+      ],
+    })
+    await s.send(key)
+    assert.deepEqual(s.answers, ['persian-enable'])
+    s.unmount()
+  }
+  const input = await screen({ title: 'Enter', input: 'text' })
+  await input.send('p')
+  await input.send('\r')
+  assert.deepEqual(input.answers, ['p'])
+})
