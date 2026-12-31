@@ -75,6 +75,7 @@ test('narrow terminal clips dynamic rows without splitting wide glyphs', async (
   const lines = s.lastFrame().split('\n')
   assert.ok(lines.length <= 20)
   assert.ok(lines.every((l) => width(l) <= 54))
+  assert.deepEqual(splitCells('سلام دنیا', 7, true), ['سلام', 'دنیا'])
   assert.ok(splitCells('文a文', 3).every((l) => width(l) <= 3))
 })
 test('Persian shaping changes script order and retains Latin digits', () => {

@@ -2,9 +2,9 @@
 
 Manage Claude Code, Codex, OpenCode, Crush and Factory Droid from one terminal. The helper also manages MCP servers, Claude plugins and recoverable configuration changes.
 
-[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/docs/persian.png)
+[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/docs/persian-default/setup54.png) · [Terminal gallery](https://github.com/G-CAT-Devs/coding-helper/tree/v1.2.0/docs/persian-default)
 
-![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.2.0/docs/dashboard.png)
+![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.2.0/docs/persian-default/dashboard80.png)
 
 ## Start
 

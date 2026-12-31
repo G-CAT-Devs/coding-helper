@@ -301,10 +301,8 @@ export async function start(
     c.rtl = next.cfg.rtl
     c.files = next.cfg.files
     c.replies = next.cfg.replies
-    if (issue || d.actions.includes('profile') || d.actions.includes('font')) {
-      remember('pending')
-      recovery = true
-    }
+    const recheck = issue || d.actions.includes('profile') || d.actions.includes('font')
+    if (recheck) remember('pending')
     flash = t('Repair ', 'شناسهٔ تعمیر ') + result.id
     await ask({
       ascii: true,
@@ -317,6 +315,7 @@ export async function start(
       ],
       options: [['ok', 'Continue']],
     })
+    if (recheck) recovery = true
   }
   async function typing(opencode: boolean, issue?: string): Promise<void> {
     const answer = await ask({
@@ -620,7 +619,7 @@ export async function start(
       [
         t('Current', 'فعلی') + '  ' + base(c),
         ...(first ? [t('Welcome to G-CAT', 'به دستیار کدنویسی جی‌کت خوش آمدید')] : []),
-        ...(first && risk && fa() ? ['F Fix Persian  /  E English'] : []),
+        ...(first && risk && fa() ? ['اگر متن ناخواناست، برای رفع مشکل F را بزنید.'] : []),
       ],
       false,
       c.baseUrlOverride ? 'custom' : c.plan,
@@ -1380,7 +1379,7 @@ export async function start(
             ],
             [
               ...(flash ? [flash] : []),
-              ...(risk && fa() ? ['F Fix Persian  /  E English'] : []),
+              ...(risk && fa() ? ['اگر متن ناخواناست، برای رفع مشکل F را بزنید.'] : []),
               base(c) + '   ' + credential(),
               (c.model || t('Auto', 'خودکار')) + '   ' + connection(),
               age(),

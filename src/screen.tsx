@@ -44,13 +44,20 @@ export type View = {
   sample?: boolean
   compat?: boolean
 }
-export function splitCells(s: string, w: number) {
+export function splitCells(s: string, w: number, words = false) {
   const result: string[] = []
   let line = ''
   for (const { segment: ch } of segmentation.segment(clean(s).replace(/\n/g, ' '))) {
     if (width(line + ch) > w) {
-      result.push(line)
-      line = ''
+      const space = words && ch !== ' ' ? line.lastIndexOf(' ') : -1
+      if (space > 0) {
+        result.push(line.slice(0, space))
+        line = line.slice(space + 1)
+      } else {
+        result.push(line)
+        line = ''
+        if (words && ch === ' ') continue
+      }
     }
     line += ch
   }
@@ -106,7 +113,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
   )
   const index = Math.min(cursor, Math.max(0, choices.length - 1))
   const lines = (compact ? (v.body?.slice(0, 3) ?? []) : v.body || []).flatMap((s) =>
-    splitCells(s, w - 2),
+    splitCells(s, w - 2, v.fa && !v.sample),
   )
   const available = Math.max(2, rows - (tall ? 18 : framed ? 12 : 10) - (filtering || query ? 1 : 0))
   const height = Math.min(Math.max(0, available - Math.min(choices.length || 1, 4)), lines.length)
