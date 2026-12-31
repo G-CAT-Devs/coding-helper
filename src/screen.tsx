@@ -154,6 +154,8 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
       return
     }
     if (dashboard && v.fa && s.toLowerCase() === 'e') return done('english')
+    if (!k.ctrl && !k.meta && /^(p|ح)$/i.test(s) && v.options?.some(([id]) => id === 'persian-enable'))
+      return done('persian-enable')
     if (s === '?') {
       show(true)
       return

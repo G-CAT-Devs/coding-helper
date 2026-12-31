@@ -1,6 +1,7 @@
 import { localize } from './persian.js'
 import { compatibility, verify, missing } from './compatibility.js'
-import { replies, rtl, pluginName } from './preferences.js'
+import { replies, rtl, pluginName, persianMode } from './preferences.js'
+import { supportedOpenCode } from './opencode-persian.js'
 import { verifiedPlan } from './service.js'
 import { activeCache, rememberCatalogue } from './config.js'
 import { render } from 'ink'
@@ -35,6 +36,7 @@ import {
 } from './config.js'
 import {
   install,
+  run,
   launch,
   packages,
   validateServer,
@@ -220,7 +222,61 @@ export async function start(
     reload()
     await notice(t('Changes applied', 'تغییرات ذخیره شد'), [t('Backup  ', 'پشتیبان  ') + result.backup])
   }
-  async function language() {
+  const persianChoice = (): Choice =>
+    c.rtl?.engine === 'gcat'
+      ? ['persian-disable', t('Disable Persian in OpenCode', 'غیرفعال‌سازی فارسی در OpenCode')]
+      : ['persian-enable', t('Enable Persian in OpenCode', 'فارسی‌سازی OpenCode'), '[P]']
+  let flash = ''
+  async function togglePersian(on: boolean) {
+    const installed = detect('opencode', true)
+    if (on && installed !== supportedOpenCode && !flags.dryRun) {
+      if (/^2\.[0-6]\./.test(installed)) {
+        await confirm(
+          t('Upgrade OpenCode separately?', 'به‌روزرسانی جداگانهٔ OpenCode'),
+          [
+            installed + ' → ' + supportedOpenCode,
+            'npm install -g @opencode/cli@' + supportedOpenCode,
+            t(
+              'Global npm update is outside configuration rollback.',
+              'نسخهٔ برنامه با بازیابی تنظیمات برنمی‌گردد.',
+            ),
+          ],
+          t('Upgrade OpenCode', 'به‌روزرسانی OpenCode'),
+        )
+        await external(() => run('npm', ['install', '-g', '@opencode/cli@' + supportedOpenCode]))
+        detect('opencode', true)
+      } else {
+        await notice(
+          t('OpenCode version', 'نسخهٔ OpenCode'),
+          [
+            t('Supported version', 'نسخهٔ پشتیبانی‌شده') + '  ' + supportedOpenCode,
+            installed || t('Not installed', 'نصب نشده'),
+            t(
+              'Check PATH and use your original installer. No changes made.',
+              'مسیر اجرا و نصب‌کنندهٔ اصلی را بررسی کنید. تغییری انجام نشد.',
+            ),
+            'opencode --version',
+          ],
+          true,
+        )
+        return
+      }
+    }
+    const tx = persianMode(c, raw, on)
+    if (flags.dryRun) return apply(tx)
+    tx.commit()
+    reload()
+    flash = on
+      ? t(
+          'Persian enabled · Restart OpenCode · /gcat-rtl',
+          'فارسی فعال شد. OpenCode را دوباره باز کنید.',
+        )
+      : t(
+          'Persian mode disabled · Restart OpenCode',
+          'حالت فارسی غیرفعال شد. OpenCode را دوباره باز کنید.',
+        )
+  }
+  async function language(first = false) {
     const sample = 'برای ادامه یک مدل را انتخاب کنید'
     const mode = await ask({
       title: 'Persian / فارسی · English',
@@ -229,10 +285,17 @@ export async function start(
         ['compat', '1   Persian · Compatibility'],
         ['native', '2   Persian · Native'],
         ['en', '3   English'],
+        ...(first && !c.rtl?.engine
+          ? [['persian-enable', '[P] OpenCode · ' + persian('تایپ و پاسخ فارسی')] as Choice]
+          : []),
       ],
       selected: c.lang === 'en' ? 'en' : c.render,
       compat: false,
     })
+    if (mode === 'persian-enable') {
+      await togglePersian(true)
+      return true
+    }
     c.lang = mode === 'en' ? 'en' : 'fa'
     if (mode === 'compat' || mode === 'native') c.render = mode
   }
@@ -253,13 +316,15 @@ export async function start(
   }
   async function preferences() {
     const action = await menu(t('Persian and RTL', 'فارسی و راست‌چین'), [
+      persianChoice(),
       ['display', t('Display and language', 'زبان و نمایش متن')],
       ['replies', t('Persian replies', 'پاسخ فارسی')],
-      ['plugin', 'OpenCode · ' + pluginName],
-      ['local', 'OpenCode · opencode-rtl-fa'],
-      ...(c.rtl ? [['disable', t('Disable OpenCode RTL', 'غیرفعال کردن راست‌چین')] as Choice] : []),
+      ...(!c.rtl?.engine
+        ? [['advanced', t('Advanced RTL plugins', 'افزونه‌های پیشرفتهٔ راست‌چین')] as Choice]
+        : []),
       ['en', 'English'],
     ])
+    if (action.startsWith('persian-')) return togglePersian(action === 'persian-enable')
     if (action === 'display' || action === 'en') {
       if (action === 'en') c.lang = 'en'
       else await language()
@@ -285,8 +350,13 @@ export async function start(
       )
       return apply(replies(c, raw, id, !c.replies?.includes(id)))
     }
-    if (action === 'disable') return apply(rtl(c, raw, false))
-    if (action === 'local') {
+    const advanced = await menu('OpenCode · RTL', [
+      ['plugin', pluginName],
+      ['local', 'opencode-rtl-fa'],
+      ...(c.rtl ? [['disable', t('Disable OpenCode RTL', 'غیرفعال کردن راست‌چین')] as Choice] : []),
+    ])
+    if (advanced === 'disable') return apply(rtl(c, raw, false))
+    if (advanced === 'local') {
       const local = await input(t('Built plugin directory', 'پوشهٔ افزونهٔ ساخته‌شده'))
       if (!local) throw cancel
       return setupRtl(local)
@@ -605,7 +675,7 @@ export async function start(
     let syncMcp = false
     for (let step = 0; step < 7; ) {
       try {
-        if (step === 0 && !flags.lang) await language()
+        if (step === 0 && !flags.lang && (await language(true))) return
         if (step === 1) await endpoint()
         if (step === 2) await auth()
         if (step === 3) {
@@ -655,6 +725,7 @@ export async function start(
             t('Setup complete', 'راه‌اندازی کامل شد'),
             [
               ['home', t('Open dashboard', 'داشبورد')],
+              ...(targets.includes('opencode') && !c.rtl?.engine ? [persianChoice()] : []),
               ['launch', t('Launch ', 'اجرای ') + labels[targets[0]]],
               ['mcp', t('MCP servers', 'سرورهای MCP')],
               ['plugins', t('Plugin marketplace', 'بازار افزونه‌ها')],
@@ -696,6 +767,7 @@ export async function start(
       labels[id],
       [
         ['configure', t('Apply or refresh', 'پیکربندی')],
+        ...(id === 'opencode' ? [persianChoice()] : []),
         ['model', t('Change model', 'تغییر مدل')],
         ['launch', t('Launch', 'اجرا')],
         ['probe', t('Test connection', 'آزمون اتصال')],
@@ -721,6 +793,7 @@ export async function start(
           : []),
       ],
     )
+    if (op.startsWith('persian-')) return togglePersian(op === 'persian-enable')
     if (op === 'plugins') return market()
     if (op === 'mcp') return mcp(id)
     if (op === 'launch') {
@@ -957,6 +1030,9 @@ export async function start(
         return preferences()
       case 'rtl-enable':
         return setupRtl(flags.local)
+      case 'persian-enable':
+      case 'persian-disable':
+        return togglePersian(p === 'persian-enable')
       case 'calibrate':
         await language()
         return apply(plan(c, raw))
@@ -1087,6 +1163,7 @@ export async function start(
             t('Dashboard', 'داشبورد'),
             [
               ['tools', t('Manage coding tools', 'مدیریت ابزارها')],
+              persianChoice(),
               ['models', t('Models and routing', 'مدل‌ها و مسیریابی')],
               ['account', t('API key and account', 'کلید و حساب کاربری')],
               ['mcp', t('MCP servers', 'سرورها')],
@@ -1097,6 +1174,7 @@ export async function start(
               ['exit', t('Exit', 'خروج')],
             ],
             [
+              ...(flash ? [flash] : []),
               base(c) + '   ' + credential(),
               (c.model || t('Auto', 'خودکار')) + '   ' + connection(),
               age(),
@@ -1114,6 +1192,7 @@ export async function start(
             ],
           )
           atHome = false
+          flash = ''
           await page(a)
         }
       } catch (e) {

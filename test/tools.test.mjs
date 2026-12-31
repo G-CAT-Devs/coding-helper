@@ -15,7 +15,7 @@ import { tmpdir, homedir } from 'node:os'
 import { join, dirname, sep } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { parse } from 'smol-toml'
-import { ids, load, choose } from '../dist/config.js'
+import { ids, load, choose, version } from '../dist/config.js'
 import { configPath, read, listBackups, documentValue } from '../dist/storage.js'
 import { plan, backup, revoke, inspect } from '../dist/service.js'
 import { paths, status, discovered, install, safeEnv, openCodeKeyPath } from '../dist/tools.js'
@@ -167,7 +167,7 @@ test('per-tool MCP enablement persists through a global sync', () => {
 })
 test('help, version, status and invalid flags', () => {
   assert.match(cli('--help').stdout, /Usage:/)
-  assert.match(cli('-v').stdout, /1\.0/)
+  assert.equal(cli('-v').stdout.trim(), version)
   assert.ok(!cli('status', '--json').stdout.includes('ephemeral-secret'))
   assert.notEqual(cli('configure', 'codex', '--wire-api', 'chat').status, 0)
 })

@@ -37,6 +37,9 @@ const messages: Record<string, string> = {
     'برای فعال کردن افزونه نسخهٔ دوم OpenCode لازم است.',
   'Existing RTL plugin found. Keep only one enabled.':
     'یک افزونهٔ راست‌چین دیگر فعال است. ابتدا آن را غیرفعال کنید.',
+  'OpenCode Persian configuration changed externally. Review the plugin and instructions.':
+    'تنظیمات فارسی خارج از دستیار تغییر کرده است. افزونه و دستورالعمل‌ها را بررسی کنید.',
+  'Disable G-CAT Persian first.': 'ابتدا حالت فارسی جی‌کت را غیرفعال کنید.',
   'Select a built opencode-rtl-fa directory.': 'پوشهٔ آمادهٔ اجرای opencode-rtl-fa را انتخاب کنید.',
   'Configure the G-CAT Codex profile first.': 'ابتدا نمایهٔ جی‌کت را در Codex پیکربندی کنید.',
   'Unset GCAT_API_KEY and GCAT_KEY before switching a saved key to a different gateway.':

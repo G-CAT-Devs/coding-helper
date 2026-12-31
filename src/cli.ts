@@ -1,5 +1,5 @@
 import { compatibility, missing, verify } from './compatibility.js'
-import { replies, rtl } from './preferences.js'
+import { replies, rtl, persianMode, persianStatus } from './preferences.js'
 import { Command, Option } from 'commander'
 import { createInterface } from 'node:readline'
 import {
@@ -87,6 +87,7 @@ const program = new Command()
       '  lang show | lang set en|fa | lang calibrate',
       '  language replies fa|off --tool <id>',
       '  rtl enable opencode [--local <path>] | rtl disable opencode',
+      '  persian enable|disable opencode --yes | persian status|doctor opencode',
       '  models [--offline] [--details] [--tool <id>] | models sync [--tool <id>]',
       '  models verify --tool <id> --model <id> --allow-billable',
       '  launch <tool> [--refresh-models]',
@@ -274,6 +275,19 @@ export async function main(argv = process.argv.slice(2)) {
         if (!f.dryRun) await validate(switching() ? ids : tools, true)
         return commit(applyTools(tools, 'both'))
       }
+      case 'persian':
+        if (
+          name !== 'opencode' ||
+          args.length !== 2 ||
+          !['enable', 'disable', 'status', 'doctor'].includes(sub)
+        )
+          throw Error('Use persian enable|disable|status|doctor opencode')
+        if (sub === 'status' || sub === 'doctor') return out(persianStatus(c, sub === 'doctor'))
+        if (!f.yes && !f.dryRun) {
+          if (interactive) return await screen('persian-' + sub)
+          throw Error('Review --dry-run then use --yes for user-wide OpenCode Persian settings.')
+        }
+        return commit(persianMode(c, raw, sub === 'enable'))
       case 'rtl':
         if (!['enable', 'disable'].includes(sub) || name !== 'opencode')
           throw Error('Use rtl enable|disable opencode')

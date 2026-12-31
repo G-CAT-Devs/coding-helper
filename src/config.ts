@@ -53,7 +53,7 @@ export type Config = {
   pickers?: Partial<Record<Id, string[]>>
   rows?: Partial<Record<Id, Record<string, string>>>
   files?: Record<string, { path: string; expected: string; original?: string | null }>
-  rtl?: { path: string; expected: string }
+  rtl?: { path: string; expected: string; engine?: 'gcat'; addedReplies?: boolean }
   replies?: Id[]
 }
 export const envKey = () => process.env.GCAT_API_KEY || process.env.GCAT_KEY || ''
