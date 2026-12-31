@@ -31,5 +31,16 @@ jobs:
         run: npm run lint
       - run: npm test
       - run: node bin/gcat-helper.mjs help
+      - name: Exercise the OpenCode composer and streamed replies in a PTY
+        if: matrix.node == 22 && (matrix.os == 'macos-latest' || matrix.os == 'ubuntu-latest')
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          prefix="$RUNNER_TEMP/gcat-opencode"
+          platform=$(node -p "process.platform + '-' + process.arch")
+          npm install --prefix "$prefix" --no-save --ignore-scripts --no-audit --no-fund \
+            @opencode/cli@2.7.0 "@opencode/cli-$platform@2.7.0"
+          ln -s "$prefix/node_modules/@opencode/cli-$platform/bin/opencode" "$prefix/opencode"
+          PATH="$prefix:$PATH" python3 scripts/rtl-pty.py "$prefix/opencode"
       - if: matrix.node == 24 || (matrix.os == 'ubuntu-latest' && matrix.node == 18)
         run: npm run smoke
