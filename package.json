@@ -40,7 +40,7 @@
     "url": "git+https://github.com/G-CAT-Devs/coding-helper.git"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/build-persian.mjs",
     "start": "npm run build && node bin/gcat-helper.mjs",
     "doctor": "node bin/gcat-helper.mjs doctor",
     "test": "npm run build && node --test",
@@ -50,7 +50,7 @@
     "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters && prettier --check --end-of-line auto --single-quote --no-semi --print-width 105 src test scripts"
   },
   "type": "module",
-  "version": "1.1.0",
+  "version": "1.2.0-rc.1",
   "dependencies": {
     "arabic-persian-reshaper": "1.0.1",
     "bidi-js": "1.0.3",
@@ -67,6 +67,7 @@
     "@types/cross-spawn": "6.0.6",
     "@types/node": "^18.19.0",
     "@types/react": "^18.3.0",
+    "esbuild": "0.28.2",
     "ink-testing-library": "4.0.0",
     "prettier": "3.5.3",
     "typescript": "5.8.3"
