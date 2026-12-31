@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-31)
 
 - Default new interactive profiles to Persian with display calibration and English recovery. Support Persian-aware search, per-client reply guidance and optional OpenCode 2 RTL plugins.
 - Browse saved catalogues by gateway and credential. Synchronize verified models into OpenCode, Claude Code, Crush, Droid and a dedicated Codex profile. Preserve custom entries and offer refresh on launch.

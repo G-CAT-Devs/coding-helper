@@ -2,9 +2,9 @@
 
 Manage Claude Code, Codex, OpenCode, Crush and Factory Droid from one terminal. The helper also manages MCP servers, Claude plugins and recoverable configuration changes.
 
-[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/main/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/persian.png)
+[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/persian.png)
 
-![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/main/docs/dashboard.png)
+![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.1.0/docs/dashboard.png)
 
 ## Start
 
@@ -137,6 +137,6 @@ The bundled G-CAT marketplace contains setup, diagnostics, models and MCP skills
 
 ## Development
 
-Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2 and v1.0.3. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/RELEASING.md).
+Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2 and v1.0.3. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.1.0/docs/RELEASING.md).
 
 MIT © G-CAT
