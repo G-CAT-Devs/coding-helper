@@ -29,6 +29,7 @@ export type Cache = {
   scope?: string
 }
 export type Config = {
+  languageDefaultsVersion: number
   schema: number
   lang: 'en' | 'fa'
   render: 'native' | 'compat'
@@ -74,8 +75,8 @@ export function load() {
   const raw = read(configPath())
   const old = json(raw, configPath())
   const cfg: Config = {
-    lang: raw ? 'en' : 'fa',
-    render: raw ? 'native' : 'compat',
+    lang: 'fa',
+    render: 'compat',
     plan: 'current',
     apiKey: '',
     baseUrlOverride: '',
@@ -91,10 +92,12 @@ export function load() {
     managed: {},
     embedded: [],
     ...old,
+    languageDefaultsVersion: 1,
     schema: 1,
   }
   if (
     old.schema > 1 ||
+    (old.languageDefaultsVersion !== undefined && old.languageDefaultsVersion !== 1) ||
     !['en', 'fa'].includes(cfg.lang) ||
     !['native', 'compat'].includes(cfg.render) ||
     [cfg.catalogues, cfg.proofs, cfg.pickers, cfg.rows, cfg.files].some(
@@ -118,6 +121,11 @@ export function load() {
     typeof cfg.apiKey !== 'string'
   )
     throw Error('Invalid or newer helper configuration')
+  // Migrate in memory. Only a normal save transaction writes the marker.
+  if (old.languageDefaultsVersion === undefined) {
+    cfg.lang = 'fa'
+    cfg.render = 'compat'
+  }
   cfg.tools = cfg.tools.map(toolId)
   for (const name of Object.keys(cfg.mcpServers)) serverName(name)
   return { cfg, raw }

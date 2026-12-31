@@ -50,6 +50,8 @@ try {
   }
   console.log(version, packed.files.length, 'files', packed.integrity)
   const fixtures = {
+    '1.2.0-rc.2':
+      'QAmQaaEyu0IKYzCHhljLrFqdNDt/2j/2vQdGeNRxRcERgV327fTX2HmRK8APhSQA/tiB52ReutrQsNfP/3Unlw==',
     '1.2.0-rc.1':
       'uQhdMeGPDep5NMRs2nGkRgC7RqaqEvP7lkWQ+F0I72jGgbTIohgwWqDuNcT0LL79kndeWUNX2ykDicZ/lWjf2Q==',
     '1.1.0': 'Tw0wlFHY60jZVNr/+37vWcCkensBPmt8/e6DDYQM/+VJ2drYkHMkM7F+T0ilpnlsMMbdRYPubRhbMKbQ1nNkkQ==',
@@ -102,7 +104,7 @@ try {
       return output.trim()
     }
     const run = async (...args) => JSON.parse(await cli('gcat-helper', ...args, '--json'))
-    if (!upgrade || ['1.1.0', '1.2.0-rc.1'].includes(upgrade)) {
+    if (!upgrade || ['1.1.0', '1.2.0-rc.1', '1.2.0-rc.2'].includes(upgrade)) {
       const oc = join(home, 'opencode mock')
       const meta = join(oc, 'node_modules', '@opencode', 'cli')
       mkdirSync(meta, { recursive: true })
@@ -147,18 +149,20 @@ try {
       )
       install(previous)
       assert.equal(await cli('gchelper', '--version'), upgrade)
-      if (['1.1.0', '1.2.0-rc.1'].includes(upgrade)) {
+      if (['1.1.0', '1.2.0-rc.1', '1.2.0-rc.2'].includes(upgrade)) {
         await run('auth', '--base-url', url)
         await run('rtl', 'enable', 'opencode', '--yes')
       } else await setup()
     }
     const oldFiles = snapshot()
     install(candidate)
+    assert.equal(await run('lang', 'show'), 'fa')
+    assert.deepEqual(snapshot(), oldFiles)
     if (!upgrade)
       assert.ok((await run('doctor', 'persian', '--dry-run')).checks.some((c) => c.id === 'font'))
     assert.match(await cli('gcat-helper', '--help'), /Usage:/)
     assert.equal(await cli('gchelper', '--version'), version)
-    if (!upgrade || ['1.1.0', '1.2.0-rc.1'].includes(upgrade)) {
+    if (!upgrade || ['1.1.0', '1.2.0-rc.1', '1.2.0-rc.2'].includes(upgrade)) {
       const enable = () => run('persian', 'enable', 'opencode', '--yes')
       const first = await enable()
       assert.ok(first.backup)
@@ -198,7 +202,10 @@ try {
     const ir2 = await run('status', '--plan', 'ir2', '--clear-base-url')
     assert.equal(ir2.endpoint, 'https://ir2.api.gcat.ir/v1')
     assert.equal(readFileSync(config, 'utf8'), before)
+    const configured = snapshot()
     install(candidate)
+    assert.equal(await run('lang', 'show'), 'fa')
+    assert.deepEqual(snapshot(), configured)
     assert.deepEqual((await setup()).files, [])
     const change = await run('configure', 'codex', '--model', 'two')
     assert.ok(change.backup)

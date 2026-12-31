@@ -2,19 +2,23 @@
 
 Manage Claude Code, Codex, OpenCode, Crush and Factory Droid from one terminal. The helper also manages MCP servers, Claude plugins and recoverable configuration changes.
 
-[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/docs/persian.png)
+[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/docs/persian-default/setup54.png) · [Terminal gallery](https://github.com/G-CAT-Devs/coding-helper/tree/v1.2.0/docs/persian-default)
 
-![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.2.0-rc.2/docs/dashboard.png)
+![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.2.0/docs/persian-default/dashboard80.png)
 
 ## Start
 
-Use Node.js 18 or newer. Run `npx @g-cat/coding-helper@1.2.0-rc.2` or install globally with `npm install -g @g-cat/coding-helper@1.2.0-rc.2`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
+Use Node.js 18 or newer. Run `npx @g-cat/coding-helper` or install globally with `npm install -g @g-cat/coding-helper`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
 
-First launch guides you through language, endpoint, key, models and tools. Use arrows to navigate, Enter to confirm, Space to toggle, / to filter, Esc to return and PgUp/PgDn to scroll details. Press ? for help. New interactive profiles start in Persian compatibility mode. Select the sample that reads correctly, or choose English. Existing profiles keep their preference. Press E on the Persian dashboard or run `gcat-helper lang set en` to recover. Recheck display order with `gcat-helper lang calibrate`. Automation, JSON and command names remain in English. Screenshots show a loopback test catalogue.
+First launch opens gateway selection in Persian compatibility mode. Existing users go straight to the dashboard. **Version 1.2.0 resets language and rendering once**, including previously saved English and native Persian settings. The next configuration save records this migration. Account and tool settings are preserved.
+
+Press **E / ث** for English just for this session. Choose **Persian and RTL → English (save)** or run `gcat-helper lang set en` to keep English. Use `--lang en` or `--lang fa` for a single invocation. Choose `gcat-helper lang render native` for a terminal with native shaping. Both `lang set fa` and `lang reset` restore Persian compatibility. `lang calibrate` compares the two renderers. An outstanding display repair prompts for a one-time readability check.
+
+Use the arrows to navigate, Enter to confirm, Space to toggle, / to filter, Esc to return and PgUp/PgDn to scroll. Shortcuts stay inactive while entering text. JSON, CLI syntax and automation remain unchanged.
 
 ## Persian compatibility doctor
 
-Press **F** on the dashboard or first calibration screen if you see question marks, boxes or garbled text. Use **T** to type سلام and **E** for English. Pick the readable native or compatibility line. The helper remembers the choice for that terminal. Use **P** or **ح** to include OpenCode. In the repair preview use F to include display problems and T for keyboard problems. Review every proposed change with PgDn before selecting **Apply listed repairs**.
+Press **F / ب** on the dashboard or gateway screen if you see question marks, boxes or garbled text. Use **T / ف** to type سلام and **E** for English. Pick the readable native or compatibility line. The helper remembers the choice for that terminal. Use **P** or **ح** to include OpenCode. In the repair preview use F to include display problems and T for keyboard problems. Review every proposed change with PgDn before selecting **Apply listed repairs**.
 
 ```sh
 gcat-helper doctor persian --json
@@ -178,6 +182,6 @@ The bundled G-CAT marketplace contains setup, diagnostics, models and MCP skills
 
 ## Development
 
-Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2, v1.0.3 and v1.1.0. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/docs/RELEASING.md).
+Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2, v1.0.3, v1.1.0 and both 1.2.0 previews. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0/docs/RELEASING.md).
 
 MIT © G-CAT

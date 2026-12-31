@@ -40,15 +40,24 @@ export type View = {
   error?: boolean
   fa?: boolean
   ascii?: boolean
+  shortcuts?: boolean
+  sample?: boolean
   compat?: boolean
 }
-export function splitCells(s: string, w: number) {
+export function splitCells(s: string, w: number, words = false) {
   const result: string[] = []
   let line = ''
   for (const { segment: ch } of segmentation.segment(clean(s).replace(/\n/g, ' '))) {
     if (width(line + ch) > w) {
-      result.push(line)
-      line = ''
+      const space = words && ch !== ' ' ? line.lastIndexOf(' ') : -1
+      if (space > 0) {
+        result.push(line.slice(0, space))
+        line = line.slice(space + 1)
+      } else {
+        result.push(line)
+        line = ''
+        if (words && ch === ' ') continue
+      }
     }
     line += ch
   }
@@ -104,7 +113,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
   )
   const index = Math.min(cursor, Math.max(0, choices.length - 1))
   const lines = (compact ? (v.body?.slice(0, 3) ?? []) : v.body || []).flatMap((s) =>
-    splitCells(s, w - 2),
+    splitCells(s, w - 2, v.fa && !v.sample),
   )
   const available = Math.max(2, rows - (tall ? 18 : framed ? 12 : 10) - (filtering || query ? 1 : 0))
   const height = Math.min(Math.max(0, available - Math.min(choices.length || 1, 4)), lines.length)
@@ -154,16 +163,25 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
       move(0)
       return
     }
-    if (!k.ctrl && !k.meta && (dashboard || v.ascii)) {
+    if (!k.ctrl && !k.meta && (dashboard || v.ascii || v.shortcuts)) {
+      if (/^(e|ث)$/i.test(s) && v.fa) return done('session-en')
       const key = s.toLowerCase()
-      if (key === 'f' && (dashboard || v.options?.some((x) => x[0] === 'fix'))) return done('fix')
-      if (key === 't' && (dashboard || v.options?.some((x) => x[0] === 'test'))) return done('test')
+      if (/^[fب]$/.test(key) && (dashboard || v.shortcuts || v.options?.some((x) => x[0] === 'fix')))
+        return done('fix')
+      if (/^[tف]$/.test(key) && (dashboard || v.shortcuts || v.options?.some((x) => x[0] === 'test')))
+        return done('test')
       if (key === 'e' && v.options?.some((x) => x[0] === 'en')) return done('en')
       if (v.ascii && ['1', '2', '3'].includes(key) && v.options?.some((x) => x[0] === 'compat'))
         return done(key === '1' ? 'compat' : key === '2' ? 'native' : 'en')
     }
-    if (dashboard && v.fa && s.toLowerCase() === 'e') return done('english')
-    if (!k.ctrl && !k.meta && /^(p|ح)$/i.test(s) && v.options?.some(([id]) => id === 'persian-enable'))
+    if (dashboard && /^(p|ح)$/i.test(s) && v.options?.some(([id]) => id === 'persian-disable'))
+      return done('opencode')
+    if (
+      !k.ctrl &&
+      !k.meta &&
+      /^(p|ح)$/i.test(s) &&
+      (v.shortcuts || v.options?.some(([id]) => id === 'persian-enable'))
+    )
       return done('persian-enable')
     if (s === '?') {
       show(true)
@@ -179,26 +197,31 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
     if (v.multi && s === ' ') toggle((a) => (a.includes(id) ? a.filter((t) => t !== id) : [...a, id]))
     if (k.return) done(v.multi ? checks.join(',') : id)
   })
-  const hint = v.fa
-    ? v.busy
-      ? 'Ctrl+C'
-      : 'Enter  Esc  ' +
-        (v.input
-          ? 'Ctrl+U'
-          : (v.multi ? 'Space  ' : '') +
-            (v.search ? '/  ' : '') +
-            '?' +
-            (dashboard ? '   F Fix T Test E English' : ''))
-    : v.busy
-      ? 'Ctrl+C Exit'
-      : v.input
-        ? 'Enter Confirm   Esc Back   Ctrl+U Clear'
-        : filtering
-          ? 'Enter Search   Esc Clear'
-          : (v.fa ? '↑↓   Enter   Esc   ' : '↑↓ Move  Enter Select  Esc Back') +
-            (v.multi ? '  Space Toggle' : '') +
-            (v.search ? '  / Search' : '') +
-            '  ?'
+  const hint =
+    (dashboard || v.shortcuts) && !filtering && !v.input
+      ? 'E English  F Fix  T Test  P OpenCode  Esc  ?'
+      : v.ascii && v.fa && !v.input
+        ? 'E English   Enter   Esc   PgUp/PgDn'
+        : v.fa
+          ? v.busy
+            ? 'Ctrl+C'
+            : 'Enter  Esc  ' +
+              (v.input
+                ? 'Ctrl+U'
+                : (v.multi ? 'Space  ' : '') +
+                  (v.search ? '/  ' : '') +
+                  '?' +
+                  (dashboard ? '   F Fix T Test E English' : ''))
+          : v.busy
+            ? 'Ctrl+C Exit'
+            : v.input
+              ? 'Enter Confirm   Esc Back   Ctrl+U Clear'
+              : filtering
+                ? 'Enter Search   Esc Clear'
+                : (v.fa ? '↑↓   Enter   Esc   ' : '↑↓ Move  Enter Select  Esc Back') +
+                  (v.multi ? '  Space Toggle' : '') +
+                  (v.search ? '  / Search' : '') +
+                  '  ?'
   return (
     <Box flexDirection="column" width={w}>
       {tall ? (
@@ -257,7 +280,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
               }
             >
               {' '}
-              {align(visual(l || ' '), w - 2)}
+              {align(v.sample && /^[12]  /.test(l) ? l : visual(l || ' '), w - 2)}
             </Text>
           ))}
           {lines.length > height && (

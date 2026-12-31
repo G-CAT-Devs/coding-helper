@@ -94,7 +94,7 @@ test('skipping an unverified new tool never writes client settings or calls infe
     assert.equal(init.method, undefined)
     return Response.json({ data: [{ id: 'one' }] })
   })
-  const answers = ['compat', 'api', 'temporary', 'main', 'one', 'claude', 'skip', 'go', 'ok', 'exit']
+  const answers = ['api', 'temporary', 'main', 'one', 'claude', 'skip', 'go', 'ok', 'exit']
   await start('welcome', {}, async () => answers.shift() ?? null)
   assert.equal(answers.length, 0)
   assert.deepEqual(load().cfg.tools, [])
@@ -321,4 +321,87 @@ test('reply preferences are independent, reversible and preserve personal files'
   assert.deepEqual(doc(file).instructions, ['user.md'])
   assert.equal(read(paths('codex')), null)
   assert.doesNotMatch(read(profilePath()), /Iranian Persian/)
+})
+
+test('new helper opens directly in Persian and English recovery stays in memory', async () => {
+  const views = []
+  await start('welcome', {}, async (v) => {
+    views.push(v)
+    return views.length === 1 ? 'session-en' : null
+  })
+  assert.equal(views.length, 2)
+  assert.equal(views[0].title, 'اتصال')
+  assert.ok(views[0].fa && views[0].compat && views[0].shortcuts)
+  assert.equal(views[1].title, 'Connection')
+  assert.equal(views[1].fa, false)
+  assert.equal(load().raw, null)
+})
+test('pre-1.2 settings reset once without writing during reads or losing other settings', async () => {
+  const { fingerprint, calibrated } = await import('../dist/terminal.js')
+  const f = join(home, 'data', 'display.json')
+  put(f, JSON.stringify({ [fingerprint(2)]: 'native' }))
+  const raw = JSON.stringify({
+    lang: 'en',
+    render: 'native',
+    plan: 'ir2',
+    model: 'keep',
+    apiKey: 'mock',
+  })
+  put(configPath(), raw)
+  assert.equal(calibrated(), undefined)
+  const { cfg } = load()
+  assert.equal(cfg.lang, 'fa')
+  assert.equal(cfg.render, 'compat')
+  assert.equal(read(configPath()), raw)
+  const choices = ['language', 'en', 'go', 'ok', 'exit']
+  await start('home', {}, async (v) => choices.shift() ?? null)
+  assert.equal(choices.length, 0)
+  assert.equal(load().cfg.lang, 'en')
+  assert.equal(doc(configPath()).languageDefaultsVersion, 1)
+  assert.equal(load().cfg.plan, 'ir2')
+  assert.equal(load().cfg.model, 'keep')
+  assert.equal(load().cfg.apiKey, 'mock')
+})
+test('RC2 pending status prompts once and doctor screens provide English recovery', async () => {
+  const { fingerprint, calibrated } = await import('../dist/terminal.js')
+  put(join(home, 'data', 'display.json'), JSON.stringify({ [fingerprint(2)]: 'pending' }))
+  const views = []
+  await start('home', {}, async (v) => {
+    views.push(v)
+    return views.length === 1 ? 'compat' : 'exit'
+  })
+  assert.equal(views[0].sample, true)
+  assert.equal(calibrated(), 'compat')
+  const answers = ['fix', 'session-en', 'check', 'back', 'exit']
+  const screens = []
+  await start('home', {}, async (v) => {
+    screens.push(v)
+    return answers.shift() ?? null
+  })
+  assert.equal(screens[0].title, 'داشبورد')
+  assert.equal(screens[1].title, 'متن را چطور می‌بینید؟')
+  assert.equal(screens[2].title, 'What do you see?')
+  assert.equal(load().cfg.lang, 'fa')
+})
+test('CLI language commands, dry run, overrides and native persistence', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const lang = (...args) =>
+    execFileSync(process.execPath, ['bin/gcat-helper.mjs', 'lang', ...args], { encoding: 'utf8' }).trim()
+  lang('set', 'en', '--dry-run')
+  assert.equal(load().raw, null)
+  lang('render', 'native')
+  assert.equal(load().cfg.render, 'native')
+  lang('set', 'en')
+  const answers = ['tools', 'exit']
+  await start('home', { lang: 'fa' }, async (v) => {
+    assert.ok(v.fa)
+    return answers.shift() === 'tools' ? 'exit' : null
+  })
+  assert.equal(lang('show'), 'en')
+  lang('set', 'fa')
+  assert.equal(load().cfg.render, 'compat')
+  lang('render', 'native')
+  lang('reset')
+  assert.equal(lang('show'), 'fa')
+  assert.equal(load().cfg.render, 'compat')
 })

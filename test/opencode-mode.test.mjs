@@ -57,7 +57,7 @@ test('one action works before login, survives npx eviction and is reversible', a
   })
   assert.equal(views.length, 4)
   assert.ok(views[1].options.some((x) => x[0] === 'go'))
-  assert.ok(views[0].options.some((x) => x[0] === 'persian-enable'))
+  assert.ok(views[0].shortcuts)
   assert.ok(views[3].options.some((x) => x[0] === 'persian-disable'))
   assert.equal(load().cfg.apiKey, '')
   assert.equal(doc().plugins[0].package, dir)

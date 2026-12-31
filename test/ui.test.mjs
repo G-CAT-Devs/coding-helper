@@ -75,6 +75,7 @@ test('narrow terminal clips dynamic rows without splitting wide glyphs', async (
   const lines = s.lastFrame().split('\n')
   assert.ok(lines.length <= 20)
   assert.ok(lines.every((l) => width(l) <= 54))
+  assert.deepEqual(splitCells('سلام دنیا', 7, true), ['سلام', 'دنیا'])
   assert.ok(splitCells('文a文', 3).every((l) => width(l) <= 3))
 })
 test('Persian shaping changes script order and retains Latin digits', () => {
@@ -105,4 +106,32 @@ test('one press of P from either keyboard layout enables Persian without interce
   await input.send('p')
   await input.send('\r')
   assert.deepEqual(input.answers, ['p'])
+})
+
+test('startup hotkeys on both keyboard layouts stay literal in credentials', async () => {
+  const view = {
+    fa: true,
+    compat: true,
+    title: 'اتصال',
+    shortcuts: true,
+    options: [['api', 'api.gcat.ir']],
+  }
+  for (const [keys, result] of [
+    ['eث', 'session-en'],
+    ['fب', 'fix'],
+    ['tف', 'test'],
+    ['pح', 'persian-enable'],
+  ]) {
+    for (const key of keys) {
+      const s = await screen(view)
+      await s.send(key)
+      assert.deepEqual(s.answers, [result])
+      s.unmount()
+    }
+  }
+  const s = await screen({ ...view, input: 'secret' })
+  await s.send('eftpثبفح')
+  await s.send('\r')
+  assert.deepEqual(s.answers, ['eftpثبفح'])
+  assert.ok(!s.frames.join('').includes('eftp'))
 })
