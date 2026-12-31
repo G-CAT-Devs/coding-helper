@@ -53,11 +53,12 @@ test('one action works before login, survives npx eviction and is reversible', a
   const views = []
   await start('welcome', {}, async (v) => {
     views.push(v)
-    return views.length === 1 ? 'persian-enable' : 'exit'
+    return ['persian-enable', 'go', 'ok', 'exit'][views.length - 1] ?? null
   })
-  assert.equal(views.length, 2)
+  assert.equal(views.length, 4)
+  assert.ok(views[1].options.some((x) => x[0] === 'go'))
   assert.ok(views[0].options.some((x) => x[0] === 'persian-enable'))
-  assert.ok(views[1].options.some((x) => x[0] === 'persian-disable'))
+  assert.ok(views[3].options.some((x) => x[0] === 'persian-disable'))
   assert.equal(load().cfg.apiKey, '')
   assert.equal(doc().plugins[0].package, dir)
   assert.match(read(doc().instructions[0]), /Iranian Persian/)
