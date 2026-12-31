@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
+  unlinkSync,
   readFileSync,
   mkdirSync,
   writeFileSync,
@@ -102,6 +103,8 @@ function profile() {
 }
 type Probe = {
   cp?: string
+  console?: string
+  wtFallback?: boolean
   font?: boolean
   blocked?: boolean
   support?: string
@@ -298,7 +301,13 @@ export function diagnosis(opts: Options = {}, t = profile(), p = inspect(t), kin
             ? 'active Windows Terminal profile'
             : 'VS Code default User (all integrated terminals)')
       : 'Select a Persian font manually if the profile is ambiguous.',
-    need && t && !t.faces.includes(family) && (p.font || canFont) ? 'profile' : undefined,
+    need &&
+      t &&
+      (kind !== 'wt' || p.wtFallback === true) &&
+      !t.faces.includes(family) &&
+      (p.font || canFont)
+      ? 'profile'
+      : undefined,
   )
   add(
     'keyboard',
@@ -308,6 +317,12 @@ export function diagnosis(opts: Options = {}, t = profile(), p = inspect(t), kin
       : 'Try typing or enable Persian in keyboard settings.',
     localWin && p.keyboard && !p.keyboard.present && opts.keyboard ? 'keyboard' : undefined,
   )
+  if (need && kind === 'wt' && !p.wtFallback)
+    add(
+      'fallback',
+      'warning',
+      'Cannot verify Windows Terminal font fallback. Select DejaVu Sans Mono in the active profile manually.',
+    )
   const saved = calibrated()
   add(
     'display',
@@ -354,6 +369,19 @@ export function diagnosis(opts: Options = {}, t = profile(), p = inspect(t), kin
       !ready && !conflict.length && (ok || installable) ? 'plugin' : undefined,
     )
   }
+  const pending = interrupted()
+  if (pending) {
+    add(
+      'interrupted',
+      'failed',
+      'Review interrupted repair ' +
+        pending +
+        '. Inspect the last action manually. Undo completed steps with doctor persian --undo ' +
+        pending,
+    )
+    actions.length = 0
+    checks.forEach((c) => (c.repairable = false))
+  }
   return { checks, actions, prefix, kind, t, p, opts }
 }
 function isNpm(dir: string) {
@@ -395,6 +423,12 @@ type Step = {
   backup?: string
   where?: string
 }
+const marker = () => join(home(), 'repairs', 'pending')
+function interrupted() {
+  const id = read(marker())
+  if (id !== null && !/^[a-f0-9-]{36}$/.test(id)) throw Error('Review invalid repair marker.')
+  return id
+}
 function record(id: string) {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw Error('Invalid repair ID')
   return join(home(), 'repairs', id + '.json')
@@ -421,15 +455,23 @@ function install(dir: string, v: string) {
 function bin(dir: string) {
   return join(dir, 'node_modules/@opencode/cli/bin/opencode.exe')
 }
-function resolution(dir: string) {
-  const r = execFileSync(join(process.env.SystemRoot!, 'System32', 'where.exe'), ['opencode'], {
-    encoding: 'utf8',
-    timeout: 4000,
-  })
+function resolution(dir: string, expected: string = version) {
+  // where.exe can replace Persian path components with question marks.
+  const paths = [
+    process.cwd(),
+    ...(process.env.PATH || '').split(delimiter).map((p) => p.replace(/^"|"$/g, '')),
+  ]
+  const first = paths
+    .filter(isAbsolute)
+    .find((p) =>
+      ['.ps1', '.com', '.exe', '.bat', '.cmd'].some((ext) => existsSync(join(p, 'opencode' + ext))),
+    )
   if (
-    dirname(r.trim().split(/\r?\n/)[0]).toLowerCase() !== dir.toLowerCase() ||
+    !first ||
+    resolve(first).toLowerCase() !== resolve(dir).toLowerCase() ||
+    ['.exe', '.com', '.bat'].some((ext) => existsSync(join(dir, 'opencode' + ext))) ||
     !isNpm(dir) ||
-    detect('opencode', true) !== version
+    detect('opencode', true) !== expected
   )
     throw Error('Check OpenCode command precedence on PATH.')
 }
@@ -458,12 +500,16 @@ function reverse(s: Step) {
         .join(delimiter)
       break
     case 'utf8':
-      if (
-        process.env.WT_SESSION &&
-        hash(process.env.WT_SESSION) === s.where &&
-        inspect().cp === '65001,65001'
-      )
-        windows.run('utf8', { before: '65001,65001', after: s.old })
+      {
+        const current = inspect()
+        if (
+          current.console &&
+          current.console !== '0' &&
+          hash(current.console) === s.where &&
+          current.cp === '65001,65001'
+        )
+          windows.run('utf8', { before: '65001,65001', after: s.old })
+      }
       break
     case 'install':
     case 'upgrade': {
@@ -513,10 +559,13 @@ export function undo(id: string, dry = false, interactive = false) {
       write(file, JSON.stringify(steps))
     }
   }
+  if (!dry && interrupted() === id) unlinkSync(marker())
   return { id, actions, dryRun: dry }
 }
 export function repair(d: Plan, interactive = false) {
   if (!d.actions.length) return { id: '', ...report(d) }
+  if (d.prefix && d.prefix !== privateBin() && npmPrefix() !== d.prefix)
+    throw Error('npm prefix changed. Review setup again.')
   if (!interactive && d.actions.some((a) => ['keyboard', 'upgrade', 'path'].includes(a)))
     throw Error('Run doctor persian --fix interactively for keyboard, upgrades or PATH.')
   if (
@@ -524,10 +573,12 @@ export function repair(d: Plan, interactive = false) {
     (!win || !['wt', 'vscode'].includes(host()) || host() !== d.kind)
   )
     throw Error('Local Windows terminal required')
+  if (d.actions.includes('upgrade') && d.prefix) resolution(d.prefix, detect('opencode', true))
   const id = randomUUID(),
     steps: Step[] = []
   const log = () => write(record(id), JSON.stringify(steps))
   log()
+  writeFileSync(marker(), id, { flag: 'wx', mode: 0o600 })
   let current = ''
   try {
     for (const action of d.actions) {
@@ -557,7 +608,7 @@ export function repair(d: Plan, interactive = false) {
         }
         case 'utf8':
           step.old = d.p.cp
-          step.where = hash(process.env.WT_SESSION || '')
+          step.where = hash(d.p.console || '')
           windows.run(action, { before: step.old, after: '65001,65001' })
           break
         case 'install':
@@ -594,9 +645,12 @@ export function repair(d: Plan, interactive = false) {
       steps.push(step)
       log()
     }
+    unlinkSync(marker())
     const next = diagnosis(d.opts)
     if (d.actions.includes('plugin') && next.checks.find((c) => c.id === 'plugin')?.status !== 'pass')
       throw Error('OpenCode verification failed')
+    if (d.actions.includes('utf8') && next.p.cp !== '65001,65001')
+      throw Error('Console did not retain UTF-8. Run chcp 65001 in the parent shell.')
     if (d.actions.includes('font') && !next.p.font) throw Error('Windows font verification failed')
     if (d.actions.includes('profile') && next.t?.before !== d.t?.after)
       throw Error('Font preference verification failed')

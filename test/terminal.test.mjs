@@ -91,7 +91,7 @@ test('remote and nested terminals prefer the local renderer owner', () => {
     )
 })
 test('code pages and glyph support are hints until a symptom is reported', () => {
-  const p = { font: false, cp: '437,437', keyboard: { present: false } }
+  const p = { wtFallback: true, font: false, cp: '437,437', keyboard: { present: false } }
   const check = (issue, extra = {}) => diagnosis({ issue }, profile(), { ...p, ...extra }, 'wt').actions
   assert.deepEqual(check(), [])
   assert.deepEqual(check('order'), [])
@@ -204,5 +204,66 @@ test(
     writeFileSync(file, '{"editor.fontFamily":"other"}')
     assert.throws(() => repair(d, true), /stopped/)
     assert.equal(font, false)
+  },
+)
+
+test('interrupted repair blocks new changes until completed steps are reviewed', () => {
+  const folder = join(home, 'helper', 'repairs')
+  mkdirSync(folder, { recursive: true })
+  const id = '00000000-1111-2222-3333-444444444444'
+  writeFileSync(join(folder, 'pending'), id)
+  writeFileSync(join(folder, id + '.json'), '[]')
+  const d = diagnosis({ issue: 'boxes' }, profile(), { font: false }, 'vscode')
+  assert.deepEqual(d.actions, [])
+  assert.equal(d.checks.at(-1).id, 'interrupted')
+  undo(id, true)
+  assert.ok(existsSync(join(folder, 'pending')))
+  undo(id)
+  assert.ok(!existsSync(join(folder, 'pending')))
+})
+
+test(
+  'missing OpenCode uses the pinned user prefix and undoes owned installation',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const spawn = (await import('cross-spawn')).default
+    const prefix = join(home, 'npm')
+    mkdirSync(prefix)
+    process.env.PATH = prefix
+    process.env.TERM_PROGRAM = 'vscode'
+    const meta = join(prefix, 'node_modules/@opencode/cli')
+    const shim = join(prefix, 'opencode.cmd')
+    t.mock.method(windows, 'run', (op) => {
+      assert.equal(op, 'probe')
+      return { cp: '65001,65001' }
+    })
+    const calls = []
+    t.mock.method(spawn, 'sync', (name, args, options) => {
+      assert.equal(name, 'npm')
+      assert.equal(options.env.GCAT_API_KEY, undefined)
+      if (args[0] === 'prefix') return { status: 0, stdout: prefix }
+      assert.equal(args[args.indexOf('--prefix') + 1], prefix)
+      calls.push(args[0])
+      if (args[0] === 'install') {
+        assert.equal(args.at(-1), '@opencode/cli@2.7.0')
+        mkdirSync(join(meta, 'bin'), { recursive: true })
+        writeFileSync(join(meta, 'package.json'), '{"version":"2.7.0"}')
+        writeFileSync(join(meta, 'bin/opencode.exe'), 'fixture')
+        writeFileSync(shim, '@echo off')
+      } else {
+        assert.equal(args[0], 'uninstall')
+        unlinkSync(shim)
+        rmSync(meta, { recursive: true })
+      }
+      return { status: 0 }
+    })
+    const d = diagnosis({ opencode: true })
+    assert.deepEqual(d.actions, ['install', 'plugin'])
+    const result = repair(d, true)
+    assert.equal(persianStatus(load().cfg).state, 'configured')
+    assert.deepEqual(diagnosis({ opencode: true }).actions, [])
+    undo(result.id, false, true)
+    assert.deepEqual(calls, ['install', 'uninstall'])
+    assert.equal(existsSync(shim), false)
   },
 )

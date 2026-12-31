@@ -11,7 +11,7 @@ function Get-UserPath {
 function Get-LayoutState {
   $items = Get-WinUserLanguageList
   $summary = @($items | ForEach-Object { $_.LanguageTag + ':' + ($_.InputMethodTips -join ',') })
-  [pscustomobject]@{signature=($summary -join '|'); present=[bool](($summary -join '|') -match ':(00000429|00050429)'); fa=[bool]($items.LanguageTag -contains 'fa-IR')}
+  [pscustomobject]@{signature=($summary -join '|'); present=[bool](($summary -join '|') -match ':(00000429|00050429)'); fa=[bool]($items.LanguageTag -contains 'fa-IR' -or $items.LanguageTag -contains 'fa')}
 }
 function Get-FontEntry {
   if (Test-Path $fontKey) { (Get-Item $fontKey).GetValue($label) }
@@ -37,6 +37,7 @@ if ($op -ne 'keyboard') {
   Add-Type -TypeDefinition @"
 using System.Runtime.InteropServices;
 public static class NativeFa {
+ [DllImport("kernel32")] public static extern System.IntPtr GetConsoleWindow();
  [DllImport("kernel32")] public static extern int GetConsoleCP();
  [DllImport("kernel32")] public static extern int GetConsoleOutputCP();
  [DllImport("kernel32")] public static extern bool SetConsoleCP(int n);
@@ -51,6 +52,13 @@ $result = @{}
 switch ($op) {
   'probe' {
     $result.cp = Get-ConsolePair
+    $result.console = [NativeFa]::GetConsoleWindow().ToString()
+    if ($env:WT_SESSION) {
+      try {
+        $versions = @(Get-Process -Name WindowsTerminal -ErrorAction Stop | ForEach-Object { [version]$_.FileVersionInfo.ProductVersion })
+        $result.wtFallback = ($versions.Count -gt 0 -and @($versions | Where-Object { $_ -lt [version]'1.21' }).Count -eq 0)
+      } catch { $result.wtFallback = $false }
+    }
     try { $result.keyboard = Get-LayoutState } catch {}
     try {
       $result.support = Get-FontSupport
@@ -70,7 +78,7 @@ switch ($op) {
   'keyboard' {
     $list = Get-WinUserLanguageList
     if ((Get-LayoutState).signature -ne $arg.before) { throw 'layout changed' }
-    $fa = $list | Where-Object LanguageTag -eq 'fa-IR'
+    $fa = $list | Where-Object { $_.LanguageTag -in 'fa-IR','fa' } | Select-Object -First 1
     if ($arg.undo) {
       if ($arg.added) { [void]$list.Remove($fa) }
       else { [void]$fa.InputMethodTips.Remove('0429:00050429') }
