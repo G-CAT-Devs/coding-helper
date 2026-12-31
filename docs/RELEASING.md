@@ -1,5 +1,7 @@
 # Reviewing a candidate
 
+For 1.1.0-rc.1, install the locally built `g-cat-coding-helper-1.1.0-rc.1.tgz`. The smoke test now includes v1.0.3 and authorizes synthetic model verification only on a loopback server. Confirm changes to the Codex profile, the OpenCode plugin entry and each personal instructions file before applying. On downgrade, restore transactions in reverse order before reinstalling `@g-cat/coding-helper@1.0.3`. Old releases cannot manage these new files. Verify client pickers in isolated homes before promoting the candidate.
+
 1. From a clean checkout run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm audit` and `npm run smoke`. Smoke compiles, packs without a second build, checks the file list and prints the tarball integrity. It installs the tarball in temporary prefixes, checks both shims, upgrades digest-checked npm v1.0.0 and v1.0.2 fixtures, repeats setup, restores files and tests downgrades. The registry must be reachable. Its only gateway is loopback.
 2. Inspect `npm pack --dry-run` and the changelog. Verify all matrix jobs, including macOS. Check annotations and step counts on cancelled jobs. Runner acquisition failures leave coverage outstanding.
 3. In isolated profiles test the dashboard at 120×40, 80×24 and 54×20, English, native and compatibility Persian, resize, filtering, interrupted input, masking and no color. Confirm the MCP and Claude plugin lifecycle after clearing the temporary npx cache. A pre-existing marketplace at a different location requires manual review with `claude plugin marketplace list`.

@@ -10,7 +10,33 @@ Manage Claude Code, Codex, OpenCode, Crush and Factory Droid from one terminal. 
 
 Use Node.js 18 or newer. Run `npx @g-cat/coding-helper` or install globally with `npm install -g @g-cat/coding-helper`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
 
-First launch guides you through language, endpoint, key, models and tools. Use arrows to navigate, Enter to confirm, Space to toggle, / to filter, Esc to return and PgUp/PgDn to scroll details. Press ? for help. English is the default. Choose Persian to compare native and compatibility rendering. Use `gcat-helper lang set en` to recover an unreadable display.
+First launch guides you through language, endpoint, key, models and tools. Use arrows to navigate, Enter to confirm, Space to toggle, / to filter, Esc to return and PgUp/PgDn to scroll details. Press ? for help. New interactive profiles start in Persian compatibility mode. Select the sample that reads correctly, or choose English. Existing profiles keep their preference. Press E on the Persian dashboard or run `gcat-helper lang set en` to recover. Recheck display order with `gcat-helper lang calibrate`. Automation, JSON and command names remain in English. Screenshots show a loopback test catalogue.
+
+## Which models will I see?
+
+The helper shows the active gateway catalogue. Each tool receives only the subset verified for its protocol and tool calls. This candidate ships with **no pre-approved model IDs** pending real gateway qualification. Existing unverified settings stay in place until reviewed. New setup offers verification or skipping a tool. Skipping all tools still lets you save the account. A tool's own entries and organization policies remain in effect.
+
+1. Open Models → Browse and verify, or run `gcat-helper models --tool opencode`. Pick an ID returned by your gateway.
+2. For an unverified model, confirm the one-request test only if you agree to possible charges. The CLI equivalent is `gcat-helper models verify --tool opencode --model <id> --allow-billable`. The test requests a streamed, synthetic tool call and never executes it. It checks one protocol shape. Real sessions, prices, quotas and future access can differ.
+3. Verify primary and lightweight selections as applicable. Run `gcat-helper configure opencode --model <id>` for first setup or `gcat-helper models sync --tool opencode` to refresh an existing selector. Omit the tool to refresh all configured tools. Restart the client and use its selector.
+
+| Tool | Select a verified model |
+|---|---|
+| OpenCode v1/v2 | `/models` under G-CAT |
+| Claude Code 2.1.242+ | `/model` using custom picker rows |
+| Codex CLI 0.134+ | `codex --profile gcat` then `/model`, or `gcat-helper launch codex` |
+| Crush | Ctrl+L |
+| Factory Droid | `/model` under Custom Models, after Factory sign-in |
+
+Selectors show the last applied list. The public gateway cannot currently supply a verified per-tool feed, so automatic unfiltered discovery stays off. New Codex setups use a separate profile and local catalogue. The first verified migration restores helper-owned main Codex settings to their prior values.
+
+Use `models --offline` to see the last saved list and age. The cache and local tests are specific to the gateway and key. A plain `models` lookup remains read-only. Use `models sync` to save a fresh list, or `launch opencode --refresh-models` to synchronize before starting. A failed refresh leaves files unchanged. Plain launch uses existing settings. Offline lists cannot authorize new setup.
+
+## Persian replies and OpenCode RTL
+
+The **Persian, RTL and language** menu controls three separate preferences. `gcat-helper language replies fa --tool claude` asks for natural Iranian Persian explanations with literal code, commands and logs. Replace `fa` with `off` to undo. These personal instructions affect all projects in that client. The helper uses a Claude rule, a private OpenCode instructions file, marked sections in personal Crush and Droid guidance, or the G-CAT Codex profile. It never edits project instructions. Individual models may ignore preferences.
+
+OpenCode 2 users can opt into [opencode-rtl 1.0.0](https://github.com/razavioo/opencode-rtl) with `gcat-helper rtl enable opencode` or supply `--local <built-directory>` for [opencode-rtl-fa](https://github.com/mortezahonar/opencode-rtl-fa). Review the third-party code first. OpenCode loads it with access to conversations and it can rewrite assistant streams. The configured options leave user input, shell environment, digits and tool output alone. Review with `--dry-run`, use `--yes` only for trusted automation, and restart OpenCode. Keep only one RTL plugin active. `gcat-helper rtl disable opencode` removes the managed entry. Plugin downloads and user-installed copies are independent of configuration rollback.
 
 The wizard previews global changes. Installing tools with npm, registering marketplaces and managing plugins are separate operations with their own prompts. They are outside configuration rollback.
 
@@ -30,7 +56,7 @@ A custom `--base-url` stays active until explicitly cleared. If a different cust
 
 For automation, `gcat-helper models --plan ir2` checks the catalogue without saving. Add `--key-stdin` to read a destination key from a pipe. Use `auth --plan ir2 --key-stdin` to save it. If the catalogue has changed, pass `--model <id>`, `--small-model <id>` or `--clear-small-model`, and repeat `--tool-model <tool>=<id>` or `--clear-override <tool>` as needed. Choose IDs from the destination catalogue. A failed validation leaves the account and clients unchanged.
 
-Setup now requires a successful catalogue lookup and a listed ID. `models --details` shows reported context lengths when available. Model listings do not guarantee inference, streaming or a price. The helper does not retry another model, route or billing method after a denial.
+Setup requires a successful catalogue lookup and verification for each managed selection. When switching by CLI, pre-verify destination selections with `models verify --plan ir2 --key-stdin --tool <tool> --model <id> --allow-billable` before `auth`. Only the scoped result and catalogue are saved. `models --details` shows reported context lengths when available. Model listings do not guarantee inference, streaming or a price. The helper does not retry another model, route or billing method after a denial.
 
 ## Credentials and models
 
@@ -48,7 +74,7 @@ Use `gcat-helper launch <tool>` to provide the saved key to the child process. F
 | crush | Crush | GCAT_API_KEY | Chat Completions |
 | droid | Factory Droid | GCAT_API_KEY | Chat Completions |
 
-Factory may require its own sign-in. Choose **G-CAT (managed)** in its model selector. A configured file or successful model listing does not prove inference access. Use `doctor --probe --allow-billable --tool <id>` to send a small, potentially billable test. If the catalogue succeeds and inference returns 401, check account entitlements and gateway key synchronization.
+Factory may require its own sign-in. Choose **G-CAT · model ID** in its model selector. A configured file or successful model listing does not prove inference access. Use `doctor --probe --allow-billable --tool <id>` to send a small, potentially billable test. If the catalogue succeeds and inference returns 401, check account entitlements and gateway key synchronization.
 
 ### OpenCode asks for the key again
 
@@ -109,6 +135,6 @@ The bundled G-CAT marketplace contains setup, diagnostics, models and MCP skills
 
 ## Development
 
-Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside a registry copy of v1.0.0. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/RELEASING.md).
+Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2 and v1.0.3. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/main/docs/RELEASING.md).
 
 MIT © G-CAT
