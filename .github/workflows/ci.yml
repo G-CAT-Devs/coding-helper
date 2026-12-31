@@ -32,7 +32,7 @@ jobs:
       - run: npm test
       - run: node bin/gcat-helper.mjs help
       - name: Exercise the OpenCode composer and streamed replies in a PTY
-        if: matrix.node == 22 && (matrix.os == 'macos-latest' || matrix.os == 'ubuntu-latest')
+        if: (matrix.node == 22 && (matrix.os == 'macos-latest' || matrix.os == 'ubuntu-latest')) || (matrix.node == 24 && matrix.os == 'macos-15-intel')
         timeout-minutes: 5
         shell: bash
         run: |

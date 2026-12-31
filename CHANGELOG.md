@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0-rc.1 (unreleased)
+## 1.2.0-rc.1 (2026-12-31)
 
 - Enable Persian from the helper with one key, including before login. The bundled plugin targets OpenCode 2.7.0 and redraws the live editor and streamed conversation locally.
 - Add `persian enable|disable|status|doctor opencode` and in-session `/gcat-rtl` diagnostics. Keep advanced legacy plugins available and migrate only unchanged managed entries.
