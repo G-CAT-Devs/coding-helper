@@ -16,7 +16,19 @@ The wizard previews global changes. Installing tools with npm, registering marke
 
 ## Gateway selection
 
-The canonical API is `https://api.gcat.ir/v1`. Existing and fresh installations retain the `current` compatibility route at `https://ai.gcat.ir/v1` pending authenticated cutover checks. Run `gcat-helper models --plan api --clear-base-url` to check the canonical catalogue without changing files. Run `gcat-helper auth --plan api` to opt in. A trusted `--base-url` takes precedence until explicitly cleared with `--clear-base-url`. Review the effective URL with `status` before sending a key. The plan selects a host only.
+| Preset | API base URL | Purpose |
+|---|---|---|
+| `current` | `https://ai.gcat.ir/v1` | Legacy compatibility, unchanged default |
+| `api` | `https://api.gcat.ir/v1` | Canonical API |
+| `ir2` | `https://ir2.api.gcat.ir/v1` | Optional IR2 gateway |
+
+To switch to IR2, open **API key and account → Change endpoint → ir2.api.gcat.ir** or run `gcat-helper auth --plan ir2` in a terminal. Check the destination before entering a key. Press Enter with an empty field to reuse the saved key only if you trust that gateway. IR2 may require a different key and offer different models.
+
+The helper checks the destination catalogue before saving. Keep available selections, replace unavailable models and choose **No small model** or **Use global model** to clear a stale selection. You may also see saved overrides for inactive clients. Resolving one does not enable that client. Review the changes and confirm once to update the active account and all managed clients together. Cancel to keep the previous settings. Reopen your clients after applying.
+
+A custom `--base-url` stays active until explicitly cleared. If a different custom URL is saved, use `gcat-helper auth --plan ir2 --clear-base-url` to replace it. The helper refuses an ambiguous IR2 request before sending a key. `gcat-helper status` shows the effective endpoint. If an environment variable overrides a different saved key, unset `GCAT_API_KEY` and `GCAT_KEY` before switching.
+
+For automation, `gcat-helper models --plan ir2` checks the catalogue without saving. Add `--key-stdin` to read a destination key from a pipe. Use `auth --plan ir2 --key-stdin` to save it. If the catalogue has changed, pass `--model <id>`, `--small-model <id>` or `--clear-small-model`, and repeat `--tool-model <tool>=<id>` or `--clear-override <tool>` as needed. Choose IDs from the destination catalogue. A failed validation leaves the account and clients unchanged.
 
 Setup now requires a successful catalogue lookup and a listed ID. `models --details` shows reported context lengths when available. Model listings do not guarantee inference, streaming or a price. The helper does not retry another model, route or billing method after a denial.
 
@@ -71,7 +83,7 @@ gcat-helper backup restore <id> --yes
 
 Install skips clients already on PATH. Use `update` for current npm packages and the original installer for native installations or OpenCode v1. Unconfigure removes managed tool settings. MCP servers and installed binaries have separate lifecycles.
 
-Use `configure --model` for tool overrides. Choose global defaults and favorites under Models. For unattended setup, supply `GCAT_API_KEY` and use `--yes --tool codex`. Without a selection unattended setup uses previously configured tools or Claude Code. The original piped setup accepts one answer per line for language, plan, key if needed, model and comma-separated tools.
+Use `configure --model` for tool overrides. Choose global defaults and favorites under Models. For unattended setup, supply `GCAT_API_KEY` and use `--yes --tool codex`. Without a selection unattended setup uses previously configured tools or Claude Code. The original piped setup accepts one answer per line for language, plan (1 for compatibility, 2 for API, 3 for IR2), key if needed, model and comma-separated tools.
 
 Use `--dry-run` to preview file changes. Conflicts require a separate confirmation or `--force`. Malformed files are rejected. Each applied transaction gets a backup ID. Restoring it replaces affected files and may reinstate credentials. `auth revoke` forgets the local key, disconnects managed Claude settings and removes the managed OpenCode provider if it uses the private key file. It cannot revoke a server-side credential or erase previous backups.
 

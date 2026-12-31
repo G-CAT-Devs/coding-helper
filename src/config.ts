@@ -5,6 +5,13 @@ export const version: string = JSON.parse(
 ).version
 export const ids = ['claude', 'codex', 'opencode', 'crush', 'droid'] as const
 export type Id = (typeof ids)[number]
+export const gateways = {
+  current: 'https://ai.gcat.ir',
+  api: 'https://api.gcat.ir',
+  ir2: 'https://ir2.api.gcat.ir',
+} as const
+export type Gateway = keyof typeof gateways
+export const gatewayIds = Object.keys(gateways) as Gateway[]
 export function toolId(s: string): Id {
   if (s === 'factory-droid') return 'droid'
   if (!ids.includes(s as Id)) throw Error('Unknown tool: ' + s)
@@ -18,7 +25,7 @@ export type Config = {
   schema: number
   lang: 'en' | 'fa'
   render: 'native' | 'compat'
-  plan: 'api' | 'current'
+  plan: Gateway
   baseUrlOverride: string
   apiKey: string
   model: string
@@ -74,7 +81,7 @@ export function load() {
   }
   if (
     old.schema > 1 ||
-    !['current', 'api'].includes(cfg.plan) ||
+    !gatewayIds.includes(cfg.plan) ||
     ![cfg.tools, cfg.disabled, cfg.favorites, cfg.recent, cfg.embedded].every(Array.isArray) ||
     ![cfg.mcpServers, cfg.managed, cfg.overrides, cfg.serverOverrides].every(
       (o) => o && typeof o === 'object' && !Array.isArray(o),
@@ -116,15 +123,22 @@ export function endpointOptions(
 ) {
   if (flags.baseUrl !== undefined && (flags.clearBaseUrl || !flags.baseUrl.trim()))
     throw Error('Specify one URL or use --clear-base-url')
+  // A key intended for IR2 must not be sent to a forgotten custom host.
+  if (
+    flags.plan === 'ir2' &&
+    !flags.clearBaseUrl &&
+    !flags.baseUrl &&
+    c.baseUrlOverride &&
+    base(c) !== gateways.ir2
+  )
+    throw Error('Custom endpoint active. To switch to IR2, use --plan ir2 --clear-base-url.')
   if (flags.plan) c.plan = flags.plan
   if (flags.clearBaseUrl) c.baseUrlOverride = ''
   if (flags.baseUrl) c.baseUrlOverride = flags.baseUrl
   base(c)
 }
 export function base(c: Config) {
-  const u = new URL(
-    c.baseUrlOverride || (c.plan === 'api' ? 'https://api.gcat.ir' : 'https://ai.gcat.ir'),
-  )
+  const u = new URL(c.baseUrlOverride || gateways[c.plan])
   if (
     /[?#$\s\\]/.test(c.baseUrlOverride) ||
     [key(c), c.apiKey].some((k) => k && c.baseUrlOverride.includes(k)) ||
@@ -139,6 +153,37 @@ export function base(c: Config) {
   )
     throw Error('Use HTTPS or local HTTP without credentials or query parameters')
   return u.href.replace(/\/+$/, '').replace(/\/v1$/, '')
+}
+
+// Otherwise unsetting the environment variable would expose the previous
+// gateway's saved credential to the new host.
+export function checkSavedKey(c: Config, previousBase: string) {
+  if (base(c) !== previousBase && envKey() && c.apiKey && c.apiKey !== envKey())
+    throw Error('Unset GCAT_API_KEY and GCAT_KEY before switching a saved key to a different gateway.')
+}
+
+type ModelOptions = {
+  model?: string
+  smallModel?: string
+  clearSmallModel?: boolean
+  clearOverride?: string[]
+  toolModel?: string[]
+}
+export function accountModels(c: Config, flags: ModelOptions) {
+  if (flags.model) choose(c, flags.model)
+  if (flags.clearSmallModel && flags.smallModel)
+    throw Error('Choose --small-model or --clear-small-model')
+  if (flags.smallModel) c.smallModel = validModel(flags.smallModel)
+  if (flags.clearSmallModel) c.smallModel = ''
+  const cleared = new Set(flags.clearOverride?.map(toolId))
+  for (const id of cleared) delete c.overrides[id]
+  for (const pair of flags.toolModel ?? []) {
+    const [name, model, extra] = pair.split('=')
+    if (!model || extra !== undefined) throw Error('Use --tool-model <tool>=<id>')
+    const id = toolId(name)
+    if (cleared.has(id)) throw Error('Cannot both set and clear the override for ' + id)
+    choose(c, model, id)
+  }
 }
 export const defaults = ['gcat-1-chiron', 'gcat-1-hera', 'gcat-1-clio']
 export function validModel(s: string) {
@@ -165,18 +210,41 @@ export const modelFor = (c: Config, id: Id) => c.overrides[id] || c.model || def
 export function catalogue(c: Config) {
   return c.cache?.base === base(c) ? c.cache.models : defaults
 }
-export function requireModels(c: Config, tools: readonly Id[], includeDefaults = false) {
+export type ModelSlot = 'primary' | 'small' | Id
+export function unavailableModels(c: Config, tools: readonly Id[], includeDefaults = false) {
   const models = c.cache?.base === base(c) ? c.cache.models : []
-  const selected = tools.map((id) => modelFor(c, id))
-  if (includeDefaults && c.model) selected.push(c.model)
+  const selected: [ModelSlot, string][] = []
+  if ((includeDefaults && c.model) || tools.some((id) => !c.overrides[id]))
+    selected.push(['primary', c.model || defaults[0]])
   if (
     c.smallModel &&
     (includeDefaults || tools.some((id) => ['claude', 'opencode', 'crush'].includes(id)))
   )
-    selected.push(c.smallModel)
-  for (const m of selected)
-    if (!models.includes(validModel(m)))
-      throw Error('Model unavailable in this catalogue: ' + m + '. Run models and select a listed ID.')
+    selected.push(['small', c.smallModel])
+  for (const id of new Set(tools)) {
+    const override = c.overrides[id]
+    if (override) selected.push([id, override])
+  }
+  return selected.filter(([, model]) => !models.includes(validModel(model)))
+}
+export function requireModels(c: Config, tools: readonly Id[], includeDefaults = false) {
+  const missing = unavailableModels(c, tools, includeDefaults)
+  if (!missing.length) return
+  const hints = missing.map(([slot, model]) => {
+    const fix =
+      slot === 'primary'
+        ? '--model <id>'
+        : slot === 'small'
+          ? '--small-model <id> or --clear-small-model'
+          : '--tool-model ' + slot + '=<id> or --clear-override ' + slot
+    return slot + ' (' + model + ') → ' + fix
+  })
+  throw Error(
+    'Model unavailable at ' +
+      base(c) +
+      '/v1. List models on that endpoint, then retry auth with ' +
+      hints.join(', '),
+  )
 }
 export type Result = { ok: boolean; status: number; message: string }
 

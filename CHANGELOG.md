@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 (2026-12-30)
+
+- Add the optional IR2 gateway in setup, account settings and `--plan ir2`. Preserve existing defaults and custom endpoints.
+- Validate the destination and key together. Replace unavailable primary, lightweight and per-tool choices before saving and refreshing managed clients in one transaction.
+- Support read-only `models --key-stdin` and explicit model corrections with `--tool-model`, `--clear-override` and `--clear-small-model`. Add package upgrade checks from v1.0.2.
+
 ## 1.0.2 (2026-12-27)
 
 - Run `gcat-helper configure opencode --save-in-opencode` to let OpenCode v1 and v2 read a private plaintext copy of the saved key when launched directly. The default remains environment or launcher. Rotation, removal and rollback include the key file.
