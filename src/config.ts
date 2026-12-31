@@ -285,16 +285,20 @@ export type Result = { ok: boolean; status: number; message: string }
 
 export function denial(status: number, error: any) {
   // Do not display server text. Gateways can echo request headers and payloads.
-  const code = [error?.code, error?.type].join(' ').toLowerCase()
+  const code = [error?.code, error?.type]
+    .filter((v) => typeof v === 'string')
+    .join(' ')
+    .toLowerCase()
   if (/quota|insufficient_(balance|credits)|credit_balance|billing_hard_limit/.test(code))
     return 'Quota or credit exhausted'
   if (/expired/.test(code)) return 'Credential expired'
   if (/model_not_found|unsupported_model|provider_not_configured/.test(code))
     return 'Model or provider unavailable'
   if (/rate_limit/.test(code)) return 'Rate limited'
-  if (status === 401) return 'Authentication rejected. Check key and model access.'
+  if (status === 401 || /authentication_error|invalid_api_key/.test(code))
+    return 'Authentication rejected. Check key and model access.'
   if (status === 402) return 'Payment or credit required'
-  if (status === 403) return 'Access denied'
+  if (status === 403 || /permission_error|access_denied/.test(code)) return 'Access denied'
   if (status === 404) return 'Route or model unavailable'
   if (status === 429) return 'Rate or quota limit'
   if (status >= 300 && status < 400) return 'Redirect refused'

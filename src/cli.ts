@@ -1,4 +1,4 @@
-import { compatibility, verify } from './compatibility.js'
+import { compatibility, missing, verify } from './compatibility.js'
 import { replies, rtl } from './preferences.js'
 import { Command, Option } from 'commander'
 import { createInterface } from 'node:readline'
@@ -13,6 +13,7 @@ import {
   ids,
   toolId,
   base,
+  gateways,
   gatewayIds,
   endpointOptions,
   accountModels,
@@ -174,6 +175,17 @@ export async function main(argv = process.argv.slice(2)) {
     if (f.local && (cmd !== 'rtl' || sub !== 'enable'))
       throw Error('Use rtl enable opencode --local <path>')
     endpointOptions(c, f)
+    // A saved custom URL normally wins over a preset. Never let that silently
+    // redirect a billable check intended for a named gateway.
+    if (
+      ((cmd === 'models' && sub === 'verify') || (cmd === 'doctor' && f.probe)) &&
+      f.plan &&
+      !f.baseUrl &&
+      base(c) !== gateways[c.plan]
+    )
+      throw Error(
+        'Custom endpoint active. Use --clear-base-url to test the selected preset, or omit --plan to test the custom endpoint.',
+      )
     const switching = () => base(c) !== previousBase
     const account = cmd === 'auth' && sub !== 'reload' && sub !== 'revoke'
     const setup = cmd === 'init' || !cmd
@@ -203,13 +215,24 @@ export async function main(argv = process.argv.slice(2)) {
       if (!c.apiKey) throw Error('Empty key')
       secret = c.apiKey
     }
-    const refresh = async (targets: Id[]) => {
+    const refresh = async (targets: Id[], all = false) => {
       if (targets.some((id) => !c.tools.includes(id))) throw Error('Configure this tool before sync')
       if (!f.dryRun) {
-        await validate(targets)
+        await validate(all ? [] : targets)
         rememberCatalogue(c, true)
       }
-      return f.dryRun && !activeCache(c) ? plan(c, raw) : verifiedPlan(c, raw, targets)
+      if (f.dryRun && !activeCache(c)) return plan(c, raw)
+      const skipped = all ? targets.filter((id) => missing(c, id).length) : []
+      const tx = verifiedPlan(
+        c,
+        raw,
+        targets.filter((id) => !skipped.includes(id)),
+      )
+      for (const id of skipped)
+        tx.fields.push(
+          'Skipped ' + id + ' · unverified or unavailable model ' + missing(c, id).join(', '),
+        )
+      return tx
     }
     const applyTools = (tools: Id[], op: 'configure' | 'both' = 'configure') => {
       if (f.dryRun && !activeCache(c)) {
@@ -300,7 +323,7 @@ export async function main(argv = process.argv.slice(2)) {
             throw Error(
               'Supply the destination key with --key-stdin before verifying on another gateway.',
             )
-          if (sub === 'sync') return commit(await refresh(f.tool ? [one()] : c.tools))
+          if (sub === 'sync') return commit(await refresh(f.tool ? [one()] : c.tools, !f.tool))
           if (!f.tool || !f.model) throw Error('Use models verify --tool <id> --model <id>')
           const tool = one(),
             model = validModel(f.model)
@@ -418,7 +441,8 @@ export async function main(argv = process.argv.slice(2)) {
         return out({ action: changePlugin(sub, name || '', f.dryRun), dryRun: !!f.dryRun })
       }
       case 'doctor': {
-        if (f.probe && f.dryRun) return out({ dryRun: true, probe: toolId(f.tool || 'opencode') })
+        if (f.probe && f.dryRun)
+          return out({ dryRun: true, endpoint: base(c), probe: toolId(f.tool || 'opencode') })
         if (f.probe && !f.allowBillable)
           throw Error('Inference may consume credit. Add --allow-billable to confirm.')
         if (f.probe && f.model) choose(c, f.model, toolId(f.tool || 'opencode'))

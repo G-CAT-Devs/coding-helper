@@ -23,7 +23,7 @@ const put = (file, body) => {
 }
 let home, c
 const doc = (file) => documentValue(file, read(file))
-const list = async (cfg, models = ['one', 'two', 'three', 'pending']) => {
+const list = async (cfg, models = ['one', 'two', 'vendor/family/model:free', 'pending']) => {
   const r = await check(cfg, undefined, async () =>
     Response.json({ data: models.map((id) => ({ id })) }),
   )
@@ -146,6 +146,53 @@ for (const id of ids)
     await prove(id)
     assert.deepEqual(missing(c, id), [])
   })
+test('JSON and stream denials surface the cause without leaking text, retrying or creating proof', async () => {
+  for (const [tool, payload, reason] of [
+    [
+      'codex',
+      { type: 'response.failed', response: { error: { code: 'insufficient_quota' } } },
+      'Quota or credit exhausted',
+    ],
+    ['claude', { type: 'error', error: { type: 'rate_limit_error' } }, 'Rate limited'],
+    ['crush', { error: { code: 'permission_error' } }, 'Access denied'],
+    ['droid', { type: 'error', code: 'invalid_api_key' }, 'Authentication rejected'],
+    ['opencode', { error: { code: 'token_expired' } }, 'Credential expired'],
+  ]) {
+    const data = { ...payload, message: c.apiKey }
+    let requests = 0
+    for (const response of [
+      stream('event: error\ndata: ' + JSON.stringify(data) + '\n\n' + frames(tool)),
+      Response.json(data),
+    ]) {
+      await assert.rejects(
+        verify(c, tool, 'one', true, async () => {
+          requests++
+          return response
+        }),
+        (e) => {
+          assert.ok(e.message.startsWith('HTTP 200 · ' + reason))
+          assert.ok(!e.message.includes(c.apiKey))
+          return true
+        },
+      )
+    }
+    assert.equal(requests, 2)
+    assert.equal(compatibility(c, tool, 'one'), 'unverified')
+  }
+})
+test('malformed calls cannot qualify a picker even when the stream terminates', async () => {
+  for (const [tool, body] of [
+    ['claude', frames('claude').replaceAll('"index":0', '"index":null')],
+    ['codex', frames('codex').replace('"call_id":"c"', '"call_id":true')],
+    ['opencode', frames('opencode').replace('"id":"tool1"', '"id":42')],
+  ]) {
+    await assert.rejects(
+      verify(c, tool, 'one', true, async () => stream(body)),
+      /invalid/,
+    )
+    assert.equal(compatibility(c, tool, 'one'), 'unverified')
+  }
+})
 test('five verified selectors include every confirmed ID and preserve custom rows across refresh, disconnect and rollback', async () => {
   const untouched = 'model = "user"\n# preserve me\n'
   put(paths('codex'), untouched)
@@ -157,33 +204,33 @@ test('five verified selectors include every confirmed ID and preserve custom row
   put(paths('crush'), '{"providers":{"gcat":{"models":[{"id":"user"}]}}}')
   put(paths('droid'), '{"customModels":[{"model":"user"}]}')
   assert.throws(() => verifiedPlan(c, null, ids), /No verification/)
-  for (const id of ids) for (const m of ['one', 'two', 'three']) await prove(id, m)
+  for (const id of ids) for (const m of ['one', 'two', 'vendor/family/model:free']) await prove(id, m)
   const initial = verifiedPlan(c, null, ids).commit()
   assert.equal(read(paths('codex')), untouched)
   assert.equal(doc(profilePath()).model_catalog_json, catalogPath())
   assert.deepEqual(
     doc(catalogPath()).models.map((x) => x.slug),
-    ['one', 'two', 'three'],
+    ['one', 'two', 'vendor/family/model:free'],
   )
   assert.equal(doc(paths('claude')).modelPicker.replaceBuiltInOptions, true)
   assert.deepEqual(
     doc(paths('claude')).modelPicker.options.map((x) => x.model),
-    ['user', 'one', 'two', 'three'],
+    ['user', 'one', 'two', 'vendor/family/model:free'],
   )
   assert.deepEqual(Object.keys(doc(paths('opencode')).providers.gcat.models), [
     'user',
     'one',
     'two',
-    'three',
+    'vendor/family/model:free',
   ])
   assert.deepEqual(
     doc(paths('crush')).providers.gcat.models.map((x) => x.id),
-    ['user', 'one', 'two', 'three'],
+    ['user', 'one', 'two', 'vendor/family/model:free'],
   )
   const rows = doc(paths('droid')).customModels
   assert.deepEqual(
     rows.map((x) => x.model),
-    ['user', 'one', 'two', 'three'],
+    ['user', 'one', 'two', 'vendor/family/model:free'],
   )
   assert.match(rows[1].id, /^custom:gcat-/)
   let state = load()

@@ -102,6 +102,25 @@ function valid(args: unknown) {
   return !!obj && obj.ok === true && Object.keys(obj).length === 1
 }
 
+// Some gateways report denials in a JSON envelope even on a 200 stream request.
+// Bound the error body and keep the server's prose out of terminal output.
+async function errorBody(response: Response) {
+  const reader = response.body?.getReader()
+  if (!reader) return
+  const decoder = new TextDecoder()
+  let raw = ''
+  try {
+    while (true) {
+      const part = await reader.read()
+      if (part.done) return JSON.parse(raw + decoder.decode())
+      if (raw.length + part.value.length > 65536) return
+      raw += decoder.decode(part.value, { stream: true })
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}
+
 // Consume bounded SSE frames. Never execute calls or expose the response body.
 async function toolStream(response: Response, tool: Id) {
   if (!response.body || !/^text\/event-stream\b/i.test(response.headers.get('content-type') || ''))
@@ -142,42 +161,62 @@ async function toolStream(response: Response, tool: Id) {
             valid(args)
           )
         const event = JSON.parse(data)
-        if (
-          event.error ||
-          event.response?.error ||
-          ['error', 'response.failed', 'response.incomplete'].includes(event.type)
-        )
-          return false
+        const error = event.error ?? event.response?.error
+        if (error || event.type === 'error' || /^event:\s*error\s*$/m.test(frame))
+          return denial(response.status, error ?? event)
+        if (['response.failed', 'response.incomplete'].includes(event.type)) return false
         if (tool === 'codex') {
           if (event.type === 'response.completed') {
             const r = event.response
             return !!(
-              r?.id &&
+              typeof r?.id === 'string' &&
+              r.id &&
               r.status === 'completed' &&
               Array.isArray(r.output) &&
               r.output.some(
                 (p: any) =>
-                  p.type === 'function_call' && p.call_id && p.name === name && valid(p.arguments),
+                  p.type === 'function_call' &&
+                  typeof p.call_id === 'string' &&
+                  p.call_id &&
+                  p.name === name &&
+                  typeof p.arguments === 'string' &&
+                  valid(p.arguments),
               )
             )
           }
         } else if (tool === 'claude') {
           if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
+            if (callId || !Number.isInteger(event.index) || event.index < 0) return false
             method = event.content_block.name
             callId = event.content_block.id
             index = event.index
           }
-          if (event.index === index && event.delta?.type === 'input_json_delta')
+          if (event.index === index && event.delta?.type === 'input_json_delta') {
+            if (!callId || block || event.type !== 'content_block_delta') return false
             args += event.delta.partial_json
+          }
           if (event.index === index && event.type === 'content_block_stop') block = true
           if (event.type === 'message_delta') finished = event.delta?.stop_reason === 'tool_use'
           if (event.type === 'message_stop')
-            return block && finished && !!callId && method === name && valid(args)
+            return (
+              block &&
+              finished &&
+              typeof callId === 'string' &&
+              !!callId &&
+              method === name &&
+              valid(args)
+            )
         } else {
           const choice = event.choices?.[0]
           const call = choice?.delta?.tool_calls?.[0]
           if (call) {
-            if (call.index !== 0) return false
+            if (
+              finished ||
+              call.index !== 0 ||
+              choice.delta.tool_calls.length !== 1 ||
+              (call.id && (typeof call.id !== 'string' || (callId && callId !== call.id)))
+            )
+              return false
             callId = call.id || callId
             method += call.function?.name || ''
             args += call.function?.arguments || ''
@@ -215,11 +254,18 @@ export async function verify(c: Config, tool: Id, model: string, consent: boolea
   } catch {
     throw Error('Verification connection failed')
   }
-  if (!response.ok) {
-    const data: any = await response.json().catch(() => null)
-    throw Error('HTTP ' + response.status + ' · ' + denial(response.status, data?.error ?? data))
-  }
-  if (!(await toolStream(response, tool).catch(() => false)))
+  if (
+    !response.ok ||
+    /^application\/(?:[\w.-]+\+)?json\b/i.test(response.headers.get('content-type') || '')
+  ) {
+    const data = await errorBody(response).catch(() => null)
+    const error = data?.error ?? data?.response?.error
+    if (!response.ok || error || data?.type === 'error')
+      throw Error('HTTP ' + response.status + ' · ' + denial(response.status, error ?? data))
     throw Error('Incomplete or invalid streamed tool call')
+  }
+  const result = await toolStream(response, tool).catch(() => false)
+  if (typeof result === 'string') throw Error('HTTP ' + response.status + ' · ' + result)
+  if (!result) throw Error('Incomplete or invalid streamed tool call')
   ;(c.proofs ??= {})[proofId(c, tool, model)] = new Date().toISOString()
 }
