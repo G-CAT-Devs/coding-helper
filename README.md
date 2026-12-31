@@ -14,11 +14,11 @@ First launch guides you through language, endpoint, key, models and tools. Use a
 
 ## Which models will I see?
 
-The helper shows the active gateway catalogue. Each tool receives only the subset verified for its protocol and tool calls. This candidate ships with **no pre-approved model IDs** pending real gateway qualification. Existing unverified settings stay in place until reviewed. New setup offers verification or skipping a tool. Skipping all tools still lets you save the account. A tool's own entries and organization policies remain in effect.
+The helper shows the active gateway catalogue. Each tool receives only the subset verified for its protocol and tool calls. Version 1.1.0 ships with **no pre-approved model IDs** pending real gateway qualification. Existing unverified settings stay in place until reviewed. New setup offers verification or skipping a tool. Skipping all tools still lets you save the account. A tool's own entries and organization policies remain in effect.
 
 1. Open Models → Browse and verify, or run `gcat-helper models --tool opencode`. Pick an ID returned by your gateway.
 2. For an unverified model, confirm the one-request test only if you agree to possible charges. The CLI equivalent is `gcat-helper models verify --tool opencode --model <id> --allow-billable`. The test requests a streamed, synthetic tool call and never executes it. It checks one protocol shape. Real sessions, prices, quotas and future access can differ.
-3. Verify primary and lightweight selections as applicable. Run `gcat-helper configure opencode --model <id>` for first setup or `gcat-helper models sync --tool opencode` to refresh an existing selector. Omit the tool to refresh all configured tools. Restart the client and use its selector.
+3. Verify primary and lightweight selections as applicable. Run `gcat-helper configure opencode --model <id>` for first setup or `gcat-helper models sync --tool opencode` to refresh an existing selector. Omit the tool to refresh all eligible tools. Bulk sync lists skipped tools and leaves their files alone when a required model is missing or unverified. Restart the client and use its selector.
 
 | Tool | Select a verified model |
 |---|---|
@@ -26,7 +26,7 @@ The helper shows the active gateway catalogue. Each tool receives only the subse
 | Claude Code 2.1.242+ | `/model` using custom picker rows |
 | Codex CLI 0.134+ | `codex --profile gcat` then `/model`, or `gcat-helper launch codex` |
 | Crush | Ctrl+L |
-| Factory Droid | `/model` under Custom Models, after Factory sign-in |
+| Factory Droid | `/model` under Custom Models, after Factory sign-in. Check loaded IDs with `droid exec --help`. |
 
 Selectors show the last applied list. The public gateway cannot currently supply a verified per-tool feed, so automatic unfiltered discovery stays off. New Codex setups use a separate profile and local catalogue. The first verified migration restores helper-owned main Codex settings to their prior values.
 
@@ -49,6 +49,8 @@ The wizard previews global changes. Installing tools with npm, registering marke
 | `ir2` | `https://ir2.api.gcat.ir/v1` | Optional IR2 gateway |
 
 To switch to IR2, open **API key and account → Change endpoint → ir2.api.gcat.ir** or run `gcat-helper auth --plan ir2` in a terminal. Check the destination before entering a key. Press Enter with an empty field to reuse the saved key only if you trust that gateway. IR2 may require a different key and offer different models.
+
+A saved custom URL normally takes precedence. If it conflicts with an explicit preset, `models verify` and `doctor --probe` stop before sending a request. Use `--clear-base-url` with the preset for that check, or omit `--plan` to keep the custom gateway.
 
 The helper checks the destination catalogue before saving. Keep available selections, replace unavailable models and choose **No small model** or **Use global model** to clear a stale selection. You may also see saved overrides for inactive clients. Resolving one does not enable that client. Review the changes and confirm once to update the active account and all managed clients together. Cancel to keep the previous settings. Reopen your clients after applying.
 

@@ -1,11 +1,13 @@
 # Changelog
 
-## 1.1.0-rc.1 (unreleased)
+## 1.1.0 (unreleased)
 
 - Default new interactive profiles to Persian with display calibration and English recovery. Support Persian-aware search, per-client reply guidance and optional OpenCode 2 RTL plugins.
 - Browse saved catalogues by gateway and credential. Synchronize verified models into OpenCode, Claude Code, Crush, Droid and a dedicated Codex profile. Preserve custom entries and offer refresh on launch.
-- New configurations require per-tool evidence for each selected model. This candidate includes no pre-approved IDs. Users can skip tools or explicitly authorize one potentially billable streaming tool-call test per model. Existing profiles remain available without migration.
-- Include v1.0.3 in local package upgrade and reversal tests. Restore backups before downgrading.
+- New configurations require per-tool evidence for each selected model. This release includes no pre-approved IDs. Users can skip tools or explicitly authorize one potentially billable streaming tool-call test per model. Existing profiles remain available without migration.
+- Skip and report tools with unverified or missing defaults during bulk model sync. A targeted refresh still stops when verification is missing.
+- Stop billable checks when a saved custom gateway conflicts with the requested preset. Report rate limits, expired credentials and quota errors in JSON and streamed replies without printing gateway text.
+- Check restored settings byte for byte before downgrading to v1.0.0, v1.0.2 or v1.0.3. Restore backups in reverse order before installing an older helper.
 
 ## 1.0.3 (2026-12-30)
 

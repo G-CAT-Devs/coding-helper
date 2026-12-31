@@ -100,6 +100,20 @@ try {
     const run = async (...args) => JSON.parse(await cli('gcat-helper', ...args, '--json'))
     const setup = () =>
       run('configure', 'codex', 'opencode', 'claude', 'crush', 'droid', '--base-url', url)
+    const config = join(home, 'helper', 'config.json')
+    const snapshot = () =>
+      [
+        config,
+        join(home, 'codex', 'config.toml'),
+        join(home, 'codex', 'gcat.config.toml'),
+        join(home, 'helper', 'codex-models.json'),
+        join(home, '.claude', 'settings.json'),
+        join(home, 'config', 'opencode', 'opencode.json'),
+        join(home, 'config', 'crush', 'crush.json'),
+        join(home, '.factory', 'settings.json'),
+      ].map((file) =>
+        existsSync(file) ? createHash('sha256').update(readFileSync(file)).digest('hex') : null,
+      )
     let previous
     if (upgrade) {
       previous = join(
@@ -121,11 +135,13 @@ try {
       assert.equal(await cli('gchelper', '--version'), upgrade)
       await setup()
     }
+    const oldFiles = snapshot()
     install(candidate)
     assert.match(await cli('gcat-helper', '--help'), /Usage:/)
     assert.equal(await cli('gchelper', '--version'), version)
     if (!upgrade) await run('auth', '--base-url', url)
     assert.equal((await run('status')).endpoint, url + '/v1')
+    const verifications = []
     for (const tool of ['codex', 'opencode', 'claude', 'crush', 'droid']) {
       for (const model of tool === 'codex' ? ['one', 'two'] : ['one']) {
         const verified = await run(
@@ -138,12 +154,13 @@ try {
           '--allow-billable',
         )
         assert.equal(verified.verified, true)
+        assert.ok(verified.backup)
+        verifications.push(verified.backup)
       }
     }
     const first = await setup()
     assert.ok(first.backup)
     assert.equal((await run('models', '--offline')).models.length, 2)
-    const config = join(home, 'helper', 'config.json')
     const before = readFileSync(config, 'utf8')
     assert.ok(!before.includes('fixture-only'))
     const ir2 = await run('status', '--plan', 'ir2', '--clear-base-url')
@@ -157,13 +174,17 @@ try {
     await run('backup', 'restore', change.backup, '--yes')
     assert.equal(readFileSync(config, 'utf8'), before)
     assert.match(readFileSync(join(home, 'codex', 'gcat.config.toml'), 'utf8'), /model = "one"/)
+    await run('backup', 'restore', first.backup, '--yes')
+    assert.ok(!existsSync(join(home, 'codex', 'gcat.config.toml')))
     if (upgrade) {
+      // Old helpers cannot understand the new profile and ownership records.
+      // Restore each transaction in reverse, then compare all files by digest.
+      for (const backup of verifications.reverse()) await run('backup', 'restore', backup, '--yes')
+      assert.deepEqual(snapshot(), oldFiles)
       install(previous)
       assert.equal((await run('status')).model, 'one')
       assert.equal(await cli('gchelper', '--version'), upgrade)
     } else {
-      await run('backup', 'restore', first.backup, '--yes')
-      assert.ok(!existsSync(join(home, 'codex', 'gcat.config.toml')))
       assert.deepEqual((await run('status')).tools, [])
     }
     console.log(
