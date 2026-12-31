@@ -2,15 +2,38 @@
 
 Manage Claude Code, Codex, OpenCode, Crush and Factory Droid from one terminal. The helper also manages MCP servers, Claude plugins and recoverable configuration changes.
 
-[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/persian.png)
+[راهنمای فارسی](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/README.fa.md) · [Compact layout](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/docs/compact.png) · [Persian calibration](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/docs/persian.png)
 
-![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.2.0-rc.1/docs/dashboard.png)
+![G-CAT dashboard](https://raw.githubusercontent.com/G-CAT-Devs/coding-helper/v1.2.0-rc.2/docs/dashboard.png)
 
 ## Start
 
-Use Node.js 18 or newer. Run `npx @g-cat/coding-helper@1.2.0-rc.1` or install globally with `npm install -g @g-cat/coding-helper@1.2.0-rc.1`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
+Use Node.js 18 or newer. Run `npx @g-cat/coding-helper@1.2.0-rc.2` or install globally with `npm install -g @g-cat/coding-helper@1.2.0-rc.2`. Both `gcat-helper` and `gchelper` open the dashboard. From a checkout run `npm ci` and `npm start`.
 
 First launch guides you through language, endpoint, key, models and tools. Use arrows to navigate, Enter to confirm, Space to toggle, / to filter, Esc to return and PgUp/PgDn to scroll details. Press ? for help. New interactive profiles start in Persian compatibility mode. Select the sample that reads correctly, or choose English. Existing profiles keep their preference. Press E on the Persian dashboard or run `gcat-helper lang set en` to recover. Recheck display order with `gcat-helper lang calibrate`. Automation, JSON and command names remain in English. Screenshots show a loopback test catalogue.
+
+## Persian compatibility doctor
+
+Press **F** on the dashboard or first calibration screen if you see question marks, boxes or garbled text. Use **T** to type سلام and **E** for English. Pick the readable native or compatibility line. The helper remembers the choice for that terminal. Use **P** or **ح** to include OpenCode. In the repair preview use F to include display problems and T for keyboard problems. Review every proposed change with PgDn before selecting **Apply listed repairs**.
+
+```sh
+gcat-helper doctor persian --json
+gcat-helper doctor persian --symptom loss --dry-run
+gcat-helper doctor persian --fix --tool opencode
+gcat-helper doctor persian --undo <repair-id>
+gcat-helper lang calibrate
+```
+
+Use `loss` for question marks, `boxes` for missing glyphs, `garbled` for decoding errors or `order` for direction. Visual results require a reader. Code page checks cannot recover text already replaced by question marks. Restart after a font or PATH change, then type fresh text. For a PowerShell pipeline, run this in the shell that starts the program if needed.
+
+```powershell
+chcp 65001
+[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+```
+
+Local Windows Terminal and VS Code on Windows support per-user repairs. The helper can add the bundled [DejaVu Sans Mono 2.37](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37) fallback ([license](assets/LICENSE)), adjust an identified profile and optionally add Persian Standard. VS Code User settings affect all integrated terminals in the profile. Select the font manually for ambiguous, custom or remote profiles. On macOS or Linux check `locale charmap`, choose an installed UTF-8 locale and pick a Persian-capable font on the local terminal host.
+
+Diagnostics require no key. The optional npm install of OpenCode 2.7.0 needs connectivity or a populated cache. Use interactive confirmation for upgrades, keyboard changes and private user PATH setup. Only run `--fix --yes` for a reviewed plan. The doctor never changes the Windows system locale. Console encoding is session-specific. Closing the session resets it. Undo from the same profile before other changes. Review tracked actions with `--undo <repair-id> --dry-run`. Keep the printed ID. A changed file or setting may block undo. Restoring an older npm version may require network access.
 
 ## Which models will I see?
 
@@ -155,6 +178,6 @@ The bundled G-CAT marketplace contains setup, diagnostics, models and MCP skills
 
 ## Development
 
-Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2, v1.0.3 and v1.1.0. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.1/docs/RELEASING.md).
+Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test` and `npm run smoke`. Smoke packs the candidate and installs it into disposable prefixes alongside registry copies of v1.0.0, v1.0.2, v1.0.3 and v1.1.0. See [routing](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/docs/ROUTING.md) and [release verification](https://github.com/G-CAT-Devs/coding-helper/blob/v1.2.0-rc.2/docs/RELEASING.md).
 
 MIT © G-CAT

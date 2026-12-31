@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0-rc.2 (unreleased)
+
+- Diagnose Persian display and typing before login. Review local Windows repairs and undo them using the repair ID.
+- Bundle DejaVu Sans Mono 2.37 with its license. Offer the pinned OpenCode CLI when missing and restore missing owned renderer assets.
+- Add guided recovery for remote terminals, macOS and Linux. Physical Windows visual review is pending.
+
 ## 1.2.0-rc.1 (2026-12-31)
 
 - Enable Persian from the helper with one key, including before login. The bundled plugin targets OpenCode 2.7.0 and redraws the live editor and streamed conversation locally.

@@ -58,7 +58,7 @@ beforeEach(() => {
     PATH: home,
     APPDATA: home,
     LOCALAPPDATA: home,
-    XDG_CONFIG_HOME: home,
+    XDG_CONFIG_HOME: join(home, 'config'),
     GCAT_HELPER_HOME: join(home, 'helper'),
     GCAT_API_KEY: 'fixture-secret',
   })
