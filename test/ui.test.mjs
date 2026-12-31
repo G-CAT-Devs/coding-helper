@@ -106,3 +106,31 @@ test('one press of P from either keyboard layout enables Persian without interce
   await input.send('\r')
   assert.deepEqual(input.answers, ['p'])
 })
+
+test('startup hotkeys on both keyboard layouts stay literal in credentials', async () => {
+  const view = {
+    fa: true,
+    compat: true,
+    title: 'اتصال',
+    shortcuts: true,
+    options: [['api', 'api.gcat.ir']],
+  }
+  for (const [keys, result] of [
+    ['eث', 'session-en'],
+    ['fب', 'fix'],
+    ['tف', 'test'],
+    ['pح', 'persian-enable'],
+  ]) {
+    for (const key of keys) {
+      const s = await screen(view)
+      await s.send(key)
+      assert.deepEqual(s.answers, [result])
+      s.unmount()
+    }
+  }
+  const s = await screen({ ...view, input: 'secret' })
+  await s.send('eftpثبفح')
+  await s.send('\r')
+  assert.deepEqual(s.answers, ['eftpثبفح'])
+  assert.ok(!s.frames.join('').includes('eftp'))
+})

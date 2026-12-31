@@ -163,10 +163,15 @@ function consolePage() {
     return
   }
 }
-export function fingerprint() {
+export function displayRisk() {
+  const cp = consolePage()
+  const locale = process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG
+  return host() === 'legacy' || (cp && cp !== '65001') || (!win && locale && !/utf-?8/i.test(locale))
+}
+export function fingerprint(generation = 3) {
   const t = profile()
   return hash([
-    2,
+    generation,
     host(),
     process.platform,
     process.env.TERM_PROGRAM_VERSION,
@@ -180,7 +185,11 @@ export function fingerprint() {
 const cache = () => join(home(), 'display.json')
 export function calibrated() {
   try {
-    return json(read(cache()), cache())[fingerprint()]
+    const saved = json(read(cache()), cache())
+    const value = saved[fingerprint()]
+    if (value === 'compat' || value === 'native' || value === 'pending') return value
+    if (value === undefined && Object.keys(saved).length && saved[fingerprint(2)] === 'pending')
+      return 'pending'
   } catch {
     return undefined
   }
@@ -193,7 +202,7 @@ function write(file: string, value: string | null) {
   writeFileSync(tmp, value, { flag: 'wx', mode: 0o600 })
   renameSync(tmp, file)
 }
-export function remember(mode: 'native' | 'compat' | 'pending') {
+export function remember(mode: 'native' | 'compat' | 'pending' | 'unchecked') {
   const f = cache(),
     m = json(read(f), f)
   m[fingerprint()] = mode

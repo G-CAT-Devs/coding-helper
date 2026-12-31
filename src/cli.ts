@@ -1,4 +1,4 @@
-import { diagnosis, repair, report, undo } from './terminal.js'
+import { diagnosis, repair, report, undo, remember } from './terminal.js'
 import { compatibility, missing, verify } from './compatibility.js'
 import { replies, rtl, persianMode, persianStatus } from './preferences.js'
 import { Command, Option } from 'commander'
@@ -28,7 +28,6 @@ import {
   clean,
   version,
   catalogue,
-  type Config,
   type Id,
 } from './config.js'
 import { install, launch, validateServer } from './tools.js'
@@ -89,7 +88,7 @@ const program = new Command()
       'Run without a command to open the dashboard.',
       '  init | enter [tool] | status | doctor [--probe --allow-billable --tool <id>]',
       '  doctor persian [--tool opencode] [--symptom loss|boxes|garbled|order] [--fix | --undo <id>] [--dry-run]',
-      '  lang show | lang set en|fa | lang calibrate',
+      '  lang show | lang set en|fa | lang render compat|native | lang reset | lang calibrate',
       '  language replies fa|off --tool <id>',
       '  rtl enable opencode [--local <path>] | rtl disable opencode',
       '  persian enable|disable opencode --yes | persian status|doctor opencode',
@@ -161,7 +160,6 @@ export async function main(argv = process.argv.slice(2)) {
     const { cfg: c, raw } = load()
     const original = structuredClone(c)
     const previousBase = base(c)
-    if (f.lang) c.lang = f.lang
     secret = key(c)
     const [sub, name] = args
     const one = () => toolId(f.tool || sub || '')
@@ -336,9 +334,19 @@ export async function main(argv = process.argv.slice(2)) {
       case 'lang':
         if (sub === 'calibrate') return await screen('calibrate')
         if (!sub || sub === 'show') return out(c.lang)
-        if (sub !== 'set' || !['en', 'fa'].includes(name)) throw Error('Use lang set en|fa')
-        c.lang = name as Config['lang']
-        return commit(plan(c, raw))
+        if (sub === 'set' && args.length === 2 && (name === 'en' || name === 'fa')) {
+          c.lang = name
+          if (name === 'fa') c.render = 'compat'
+        } else if (sub === 'render' && args.length === 2 && (name === 'native' || name === 'compat')) {
+          c.lang = 'fa'
+          c.render = name
+        } else if (sub === 'reset' && args.length === 1) {
+          c.lang = 'fa'
+          c.render = 'compat'
+        } else throw Error('Use lang set en|fa, lang render native|compat or lang reset')
+        commit(plan(c, raw))
+        if (!f.dryRun && c.lang === 'fa') remember('unchecked')
+        return
       case 'auth': {
         if (sub === 'revoke') return commit(revoke(c, raw))
         if (sub === 'reload') {

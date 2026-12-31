@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+
+- Start directly in Persian compatibility mode. Reset existing helper language and display preferences once, then respect saved choices. Use E for temporary English or `lang set en` to keep it.
+- Translate interactive diagnostics and repair screens, keep ASCII recovery shortcuts, and support Persian keyboard equivalents. Manual calibration remains available.
+- Add `lang render native|compat` and `lang reset`. Keep invocation overrides out of saved settings.
+
 ## 1.2.0-rc.2 (2026-12-31)
 
 - Diagnose Persian display and typing before login. Review local Windows repairs and undo them using the repair ID.

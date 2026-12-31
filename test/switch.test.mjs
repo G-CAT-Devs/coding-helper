@@ -195,7 +195,7 @@ test('the account transaction rotates the OpenCode key, updates five clients, th
 test('first setup offers IR2 with no implicit legacy model and custom URL clearing requires confirmation', async (t) => {
   const result = await dashboard(
     t,
-    ['en', 'ir2', newKey, 'main', 'new-main', 'codex', 'skip', 'go', 'ok', 'exit'],
+    ['session-en', 'ir2', newKey, 'main', 'new-main', 'codex', 'skip', 'go', 'ok', 'exit'],
     { entry: 'welcome' },
   )
   assert.equal(result.requests.length, 1)

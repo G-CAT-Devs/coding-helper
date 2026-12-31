@@ -1,5 +1,5 @@
-import { diagnosis, report, calibrated, remember, repair, undo } from './terminal.js'
-import { localize } from './persian.js'
+import { diagnosis, report, calibrated, displayRisk, remember, repair, undo } from './terminal.js'
+import { localize, doctorText } from './persian.js'
 import { compatibility, verify, missing } from './compatibility.js'
 import { replies, rtl, pluginName, persianMode } from './preferences.js'
 import { verifiedPlan } from './service.js'
@@ -58,9 +58,13 @@ export async function start(
 ) {
   let { cfg: c, raw } = load()
   let recovery = false
+  let sessionLang = flags.lang
+  const initialDisplay = calibrated()
+  let renderer = initialDisplay === 'native' || initialDisplay === 'compat' ? initialDisplay : undefined
+  const fa = () => !recovery && (sessionLang ?? c.lang) === 'fa'
+  const risk = displayRisk()
   let original = structuredClone(c)
   const switching = () => base(c) !== base(original)
-  if (flags.lang) c.lang = flags.lang
   endpointOptions(c, flags)
   if (entry === 'key' || entry === 'welcome') accountModels(c, flags)
   if (entry === 'key' && flags.saveInClaude) setSavedKeyAccess(c, 'claude', true)
@@ -74,8 +78,8 @@ export async function start(
     if (verified !== base(c) + key(c)) return t('Connection untested', 'اتصال بررسی نشده')
     return [live, probed || t('Inference untested', 'تولید متن بررسی نشده')].filter(Boolean).join(' · ')
   }
-  const t = (en: string, fa: string) => (!recovery && c.lang === 'fa' ? fa : en)
-  const translated = (s: string) => (c.lang === 'fa' ? localize(s) : s)
+  const t = (en: string, fa: string) => (!recovery && (sessionLang ?? c.lang) === 'fa' ? fa : en)
+  const translated = (s: string) => (fa() ? localize(s) : s)
   const credential = () =>
     key(c)
       ? '•••••••• ' + (envKey() ? t('(environment)', '(محیطی)') : t('(saved)', '(ذخیره‌شده)'))
@@ -85,9 +89,9 @@ export async function start(
       <Screen
         key={++seq}
         view={{
-          compat: c.lang === 'fa' && c.render === 'compat',
+          compat: fa() && (renderer ?? c.render) === 'compat',
           ...v,
-          fa: !v.ascii && !recovery && c.lang === 'fa',
+          fa: fa(),
         }}
         done={done}
       />
@@ -102,15 +106,27 @@ export async function start(
       app = undefined
     }
   }
-  async function ask(v: View) {
-    if (interact) {
-      const answer = await interact(v)
-      if (answer === null) throw cancel
-      return answer
+  async function ask(v: View): Promise<string> {
+    const view: View = { ...v, fa: fa(), compat: fa() && (renderer ?? c.render) === 'compat' }
+    if (v.ascii && fa()) {
+      view.title = doctorText(v.title)
+      view.body = v.body?.map(doctorText)
+      view.options = v.options?.map(([id, label, detail]) => [id, doctorText(label), detail])
     }
-    return new Promise<string>((resolve, reject) => {
-      paint(v, (result) => (result === null ? reject(cancel) : resolve(result)))
-    })
+    const answer = interact
+      ? await interact(view)
+      : await new Promise<string | null>((resolve) => paint(view, resolve))
+    if (answer === null) throw cancel
+    if (
+      answer === 'session-en' &&
+      !v.input &&
+      (v.shortcuts || v.ascii || v.options?.some(([id]) => id === 'welcome'))
+    ) {
+      recovery = true
+      if (v.sample) return 'temporary-english'
+      if (v.ascii) return ask(v)
+    }
+    return answer
   }
   const selections = new Map<string, string>()
   async function menu(
@@ -119,16 +135,17 @@ export async function start(
     body: string[] = [],
     search = false,
     initial?: string,
+    shortcuts = false,
   ) {
     // Confirmation screens must always start on Cancel, including after a retry.
     const remember = options[0]?.[0] !== 'back'
     const selected = remember ? (initial ?? selections.get(title)) : undefined
-    const result = await ask({ title, options, body, search, selected })
+    const result = await ask({ title, options, body, search, selected, shortcuts })
     if (remember) selections.set(title, result)
     return result
   }
   const input = (title: string, body: string[] = [], secret = false, initial = '') =>
-    ask({ title, input: secret ? 'secret' : 'text', body, initial })
+    ask({ title: translated(title), input: secret ? 'secret' : 'text', body, initial })
   const notice = async (title: string, body: string[], error = false) => {
     await ask({ title, body, error, options: [['ok', t('Continue', 'ادامه')]] })
   }
@@ -147,10 +164,7 @@ export async function start(
   }
   async function busy<T>(title: string, fn: () => T | Promise<T>) {
     if (interact) return fn()
-    paint(
-      { title, busy: true, ascii: title.includes('Persian support') || title.includes('repairs') },
-      () => {},
-    )
+    paint({ title: translated(title), busy: true }, () => {})
     await new Promise((resolve) => setTimeout(resolve, 55))
     return fn()
   }
@@ -167,9 +181,6 @@ export async function start(
     raw = current.raw
     c = current.cfg
     original = structuredClone(c)
-    if (flags.lang) c.lang = flags.lang
-    const saved = calibrated()
-    if (c.lang === 'fa' && (saved === 'compat' || saved === 'native')) c.render = saved
   }
   function accountPreview() {
     const changes = [
@@ -205,12 +216,12 @@ export async function start(
           ]
         : []),
       ...r.files,
-      ...r.fields,
+      ...r.fields.map(translated),
       ...r.conflicts.map((x) => t('⚠ Replace existing value · ', '⚠ جایگزینی مقدار فعلی · ') + x),
     ]
     if (!r.files.length) {
       await notice(title, [t('Already up to date', 'بدون تغییر')])
-      return
+      return !flags.dryRun
     }
     if (flags.dryRun) {
       await notice(t('Dry run', 'پیش‌نمایش'), body)
@@ -230,6 +241,7 @@ export async function start(
     const result = tx.commit(false, true)
     reload()
     await notice(t('Changes applied', 'تغییرات ذخیره شد'), [t('Backup  ', 'پشتیبان  ') + result.backup])
+    return true
   }
   const persianChoice = (): Choice =>
     c.rtl?.engine === 'gcat'
@@ -293,7 +305,7 @@ export async function start(
       remember('pending')
       recovery = true
     }
-    flash = 'Repair ' + result.id
+    flash = t('Repair ', 'شناسهٔ تعمیر ') + result.id
     await ask({
       ascii: true,
       title: 'Repair applied',
@@ -324,7 +336,7 @@ export async function start(
     })
     if (next === 'keyboard') await fix(opencode, issue, true)
   }
-  async function language(first = false): Promise<boolean | undefined> {
+  async function language(): Promise<boolean | undefined> {
     const sample = 'سلام، پژوهشگر می‌نویسد ۱۲۳ src/a.ts'
     const initial = await busy('Checking Persian support...', async () => diagnosis())
     const summary =
@@ -338,12 +350,13 @@ export async function start(
       const mode = await ask({
         ascii: true,
         title: 'Persian / فارسی - Choose a readable line',
+        sample: true,
         body: [
           '1  ' + persian(sample),
           '2  ' + sample,
           'F Fix   T Type   E English',
           summary,
-          persian('دستور npm run build'),
+          'npm run build',
         ],
         options: [
           ['compat', '1   Persian - Compatibility'],
@@ -351,11 +364,12 @@ export async function start(
           ['fix', '[F] Unreadable / Fix Persian'],
           ['test', '[T] Test typing'],
           ['en', '3   English'],
-          ...(first && !c.rtl?.engine ? [['persian-enable', '[P] OpenCode Persian'] as Choice] : []),
+          ...(!c.rtl?.engine ? [['persian-enable', '[P] OpenCode Persian'] as Choice] : []),
         ],
-        selected: c.lang === 'en' ? 'en' : c.render,
+        selected: fa() ? (renderer ?? c.render) : 'en',
         compat: false,
       })
+      if (mode === 'temporary-english') return true
       if (mode === 'test') {
         await typing(false)
         continue
@@ -370,10 +384,10 @@ export async function start(
         return true
       }
       recovery = false
+      sessionLang = undefined
       c.lang = mode === 'en' ? 'en' : 'fa'
       if (mode === 'compat' || mode === 'native') {
         c.render = mode
-        if (!flags.dryRun) remember(mode)
       }
       return
     }
@@ -424,18 +438,32 @@ export async function start(
   async function preferences() {
     const action = await menu(t('Persian and RTL', 'فارسی و راست‌چین'), [
       persianChoice(),
-      ['display', t('Display and language', 'زبان و نمایش متن')],
+      ['compat', t('Persian - Compatibility (recommended)', 'فارسی — حالت سازگار (پیشنهادی)')],
+      ['native', t('Persian - Native', 'فارسی — نمایش بومی')],
+      ['en', 'English (save)'],
+      ['display', t('Check display', 'آزمایش نمایش فارسی')],
+      ['fix', t('Fix Persian', 'بررسی و رفع مشکلات فارسی')],
+      ['reset', t('Reset language', 'بازگردانی زبان پیش‌فرض')],
       ['replies', t('Persian replies', 'پاسخ فارسی')],
       ...(!c.rtl?.engine
         ? [['advanced', t('Advanced RTL plugins', 'افزونه‌های پیشرفتهٔ راست‌چین')] as Choice]
         : []),
-      ['en', 'English'],
     ])
     if (action.startsWith('persian-')) return togglePersian(action === 'persian-enable')
-    if (action === 'display' || action === 'en') {
-      if (action === 'en') c.lang = 'en'
-      else if (await language()) return
-      return apply(plan(c, raw))
+    if (action === 'fix') return symptoms(false)
+    if (action === 'display') return page('calibrate')
+    if (['compat', 'native', 'en', 'reset'].includes(action)) {
+      c.lang = action === 'en' ? 'en' : 'fa'
+      if (action !== 'en') c.render = action === 'native' ? 'native' : 'compat'
+      if (await apply(plan(c, raw))) {
+        sessionLang = undefined
+        recovery = false
+        if (action !== 'en') {
+          renderer = undefined
+          remember('unchecked')
+        }
+      }
+      return
     }
     if (action === 'replies') {
       const id = toolId(
@@ -577,7 +605,7 @@ export async function start(
     rememberCatalogue(c, true)
     await apply(plan(c, raw), t('Save verification result', 'ذخیرهٔ نتیجهٔ بررسی'))
   }
-  async function endpoint() {
+  async function endpoint(first = false): Promise<boolean> {
     const descriptions: Record<Gateway, string> = {
       current: t('Legacy / Compatibility', 'سازگاری با نسخه‌های قبل'),
       api: t('Canonical API', 'درگاه اصلی'),
@@ -589,10 +617,23 @@ export async function start(
         ...gatewayIds.map<Choice>((id) => [id, new URL(gateways[id]).host, descriptions[id]]),
         ['custom', t('Custom URL', 'نشانی دلخواه')],
       ],
-      [t('Current', 'فعلی') + '  ' + base(c)],
+      [
+        t('Current', 'فعلی') + '  ' + base(c),
+        ...(first ? [t('Welcome to G-CAT', 'به دستیار کدنویسی جی‌کت خوش آمدید')] : []),
+        ...(first && risk && fa() ? ['F Fix Persian  /  E English'] : []),
+      ],
       false,
       c.baseUrlOverride ? 'custom' : c.plan,
+      first,
     )
+    if (first && ['fix', 'test', 'session-en', 'persian-enable'].includes(selected)) {
+      if (selected === 'persian-enable') {
+        await togglePersian(true)
+        return true
+      }
+      if (selected !== 'session-en') await page(selected)
+      return endpoint(true)
+    }
     if (selected === 'custom') {
       c.baseUrlOverride = await input('HTTPS base URL', [], false, c.baseUrlOverride)
       await confirm(t('Trust this gateway?', 'به این درگاه اعتماد دارید؟'), [
@@ -607,6 +648,7 @@ export async function start(
         ])
       endpointOptions(c, { plan, clearBaseUrl: true })
     }
+    return false
   }
   async function validate(autoSelect = true) {
     live = ''
@@ -731,10 +773,13 @@ export async function start(
   }
   async function installMissing(targets: Id[]) {
     let skipOpen = false
-    if (targets.includes('opencode') && c.lang === 'fa' && !c.rtl?.engine) {
+    if (targets.includes('opencode') && fa() && !c.rtl?.engine) {
       const selected = await menu('OpenCode', [
-        ['normal', 'Keep standard setup'],
-        ['persian-enable', '[P] Set up Persian and check requirements'],
+        ['normal', t('Keep standard setup', 'ادامه با تنظیمات عادی')],
+        [
+          'persian-enable',
+          t('[P] Set up Persian and check requirements', 'راه‌اندازی فارسی و بررسی پیش‌نیازها [P]'),
+        ],
       ])
       if (selected === 'persian-enable') {
         await fix(true)
@@ -791,14 +836,9 @@ export async function start(
   async function setup() {
     let targets: Id[] = c.tools.length ? [...c.tools] : ['claude']
     let syncMcp = false
-    for (let step = 0; step < 7; ) {
+    for (let step = 1; step < 7; ) {
       try {
-        if (step === 0 && !flags.lang) {
-          const saved = calibrated()
-          if (!raw && c.lang === 'fa' && (saved === 'compat' || saved === 'native')) c.render = saved
-          else if (await language(true)) return
-        }
-        if (step === 1) await endpoint()
+        if (step === 1 && (await endpoint(true))) return
         if (step === 2) await auth()
         if (step === 3) {
           const m = await menu(
@@ -871,12 +911,12 @@ export async function start(
         step++
       } catch (err) {
         if (err === cancel) {
-          if (step === 0 || (step === 1 && flags.lang) || (step === 6 && raw)) throw cancel
+          if (step === 1 || (step === 6 && raw)) throw cancel
           step--
           continue
         }
         await notice(t('Try again', 'تلاش دوباره'), [message(err)], true).catch(() => {
-          step = Math.max(0, step - 1)
+          step = Math.max(1, step - 1)
         })
       }
     }
@@ -1003,7 +1043,7 @@ export async function start(
         ...listing.registry.map<Choice>((s) => [
           s.name,
           s.name,
-          enabled(c, s.name, id) ? s.type : 'Disabled',
+          translated(enabled(c, s.name, id) ? s.type : 'Disabled'),
         ]),
       ],
       listing.found
@@ -1111,7 +1151,7 @@ export async function start(
       [
         ['!official', t('Register official marketplace', 'افزودن بازار رسمی')],
         ['!gcat', t('Register G-CAT marketplace', 'افزودن بازار جی‌کت')],
-        ...available.map<Choice>((p) => [p.id, p.id, p.state]),
+        ...available.map<Choice>((p) => [p.id, p.id, translated(p.state)]),
       ],
       [t('Claude Code · user scope', 'افزونه‌های کاربر در Claude Code')],
       true,
@@ -1127,16 +1167,16 @@ export async function start(
       action = await menu(
         id,
         ops.map((x) => [x, translated(x)]),
-        [p.state, p.description, 'Source · ' + id.split('@')[1]],
+        [translated(p.state), p.description, t('Source · ', 'منبع · ') + id.split('@')[1]],
       )
     }
-    await confirm('Claude Code / ' + action, [
+    await confirm('Claude Code / ' + translated(action), [
       id,
       t('Only install plugins from trusted sources.', 'افزونه‌ها را فقط از منابع معتبر نصب کنید.'),
     ])
     await external(() => changePlugin(action, id))
   }
-  async function page(p: string): Promise<void> {
+  async function page(p: string): Promise<void | boolean> {
     if (ids.includes(p as Id)) return tool(toolId(p))
     switch (p) {
       case 'fix':
@@ -1146,9 +1186,12 @@ export async function start(
       case 'terminal-doctor':
         if (flags.undo) {
           const preview = undo(flags.undo, true)
-          await confirm('Undo Persian repairs?', preview.actions)
+          await confirm(
+            t('Undo Persian repairs?', 'تغییرات فارسی بازگردانده شوند؟'),
+            preview.actions.map(translated),
+          )
           undo(flags.undo, false, true)
-          await notice('Undo complete', [])
+          await notice(t('Undo complete', 'تغییرات بازگردانده شد'), [])
         } else if (flags.symptom) await fix(flags.tool === 'opencode', flags.symptom)
         else await symptoms(flags.tool === 'opencode')
         return
@@ -1158,9 +1201,9 @@ export async function start(
         await auth()
         await reconcileModels()
         break
-      case 'english':
-        c.lang = 'en'
-        return apply(plan(c, raw))
+      case 'session-en':
+        recovery = true
+        return
       case 'language':
         return preferences()
       case 'rtl-enable':
@@ -1170,7 +1213,11 @@ export async function start(
         return togglePersian(p === 'persian-enable')
       case 'calibrate':
         if (await language()) return
-        return apply(plan(c, raw))
+        if ((await apply(plan(c, raw))) && c.lang === 'fa') {
+          renderer = c.render
+          remember(c.render)
+        }
+        return
       case 'account': {
         const a = await menu(
           t('Account', 'حساب کاربری'),
@@ -1251,7 +1298,7 @@ export async function start(
         return market()
       case 'diagnostics': {
         const a = await menu(t('Diagnostics and recovery', 'بررسی و بازیابی'), [
-          ['fix', '[F] Persian compatibility'],
+          ['fix', t('[F] Persian compatibility', 'بررسی نمایش فارسی [F]')],
           ['doctor', t('Run health check', 'بررسی وضعیت')],
           ['restore', t('Restore backup', 'بازیابی نسخه پشتیبان')],
           ...ids.map<Choice>((id) => [id, t('Test', 'آزمون') + ' ' + labels[id]]),
@@ -1287,7 +1334,6 @@ export async function start(
   }
   try {
     if (entry === 'terminal-doctor') {
-      recovery = true
       try {
         await page(entry)
       } catch (e) {
@@ -1295,21 +1341,18 @@ export async function start(
       }
       return
     }
-    if (
-      c.lang === 'fa' &&
-      entry !== 'calibrate' &&
-      !(entry === 'welcome' && !flags.lang) &&
-      !entry.startsWith('persian-')
-    ) {
-      const saved = calibrated()
-      if (saved === 'compat' || saved === 'native') c.render = saved
-      else
-        try {
-          await language(true)
-        } catch (e) {
-          if (e === cancel) return
-          throw e
-        }
+    if (fa() && entry !== 'calibrate' && !entry.startsWith('persian-') && initialDisplay === 'pending') {
+      try {
+        const before = { lang: c.lang, render: c.render }
+        if ((await language()) && !recovery) return
+        if (c.lang === 'en') recovery = true
+        if (!recovery) renderer = c.render
+        if (!flags.dryRun) remember(recovery ? 'unchecked' : c.render)
+        Object.assign(c, before)
+      } catch (e) {
+        if (e === cancel) return
+        throw e
+      }
     }
     ids.forEach((id) => detect(id))
     while (!quit) {
@@ -1337,6 +1380,7 @@ export async function start(
             ],
             [
               ...(flash ? [flash] : []),
+              ...(risk && fa() ? ['F Fix Persian  /  E English'] : []),
               base(c) + '   ' + credential(),
               (c.model || t('Auto', 'خودکار')) + '   ' + connection(),
               age(),
