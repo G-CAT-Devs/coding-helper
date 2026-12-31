@@ -7,8 +7,24 @@ import { version, clean } from './config.js'
 
 const bidi = bidiFactory()
 export function persian(s: string) {
-  const shaped = shaper.PersianShaper.convertArabic(s)
-  return bidi.getReorderedString(shaped, bidi.getEmbeddingLevels(shaped, 'rtl'))
+  // Treat ASCII identifiers and paths as LTR runs, including numeric IDs
+  // and ISO dates. Remove our isolates before emitting terminal cells.
+  const protectedText = s.replace(/[\x21-\x7e]+(?: [\x21-\x7e]+)*/g, (token) =>
+    /[A-Za-z0-9]/.test(token) ? '\u2066' + token + '\u2069' : token,
+  )
+  const shaped = shaper.PersianShaper.convertArabic(protectedText)
+  return bidi
+    .getReorderedString(shaped, bidi.getEmbeddingLevels(shaped, 'rtl'))
+    .replace(/[\u2066\u2069]/g, '')
+}
+const segmentation = new Intl.Segmenter('fa', { granularity: 'grapheme' })
+export function searchKey(text: string) {
+  return text
+    .toLowerCase()
+    .replace(/[يى]/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[\u200c\u064b-\u065f]/g, '')
+    .replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) % 16))
 }
 export type Choice = [string, string, string?]
 export type View = {
@@ -23,11 +39,12 @@ export type View = {
   busy?: boolean
   error?: boolean
   fa?: boolean
+  compat?: boolean
 }
 export function splitCells(s: string, w: number) {
   const result: string[] = []
   let line = ''
-  for (const ch of clean(s).replace(/\n/g, ' ')) {
+  for (const { segment: ch } of segmentation.segment(clean(s).replace(/\n/g, ' '))) {
     if (width(line + ch) > w) {
       result.push(line)
       line = ''
@@ -77,18 +94,26 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
     cols = stdout.columns || 80
   const w = Math.min(84, Math.max(14, cols - 2))
   const tall = cols >= 72 && rows >= 28
-  const framed = !tall && cols >= 68 && rows >= 22 && linesCount(v) <= 5
+  const dashboard =
+    v.options?.some(([id]) => id === 'language') && v.options.some(([id]) => id === 'welcome')
+  const compact = dashboard && rows < 30
+  const framed = !tall && cols >= 68 && rows >= 22 && (compact || linesCount(v) <= 5)
   const choices = (v.options || []).filter(([id, label, category]) =>
-    (id + ' ' + label + ' ' + (category || '')).toLowerCase().includes(query.toLowerCase()),
+    searchKey(id + ' ' + label + ' ' + (category || '')).includes(searchKey(query)),
   )
   const index = Math.min(cursor, Math.max(0, choices.length - 1))
-  const lines = (v.body || []).flatMap((s) => splitCells(s, w - 2))
+  const lines = (compact ? (v.body?.slice(0, 3) ?? []) : v.body || []).flatMap((s) =>
+    splitCells(s, w - 2),
+  )
   const available = Math.max(2, rows - (tall ? 18 : framed ? 12 : 10) - (filtering || query ? 1 : 0))
   const height = Math.min(Math.max(0, available - Math.min(choices.length || 1, 4)), lines.length)
   const count = Math.max(1, available - height)
   const start = Math.max(0, index - count + 1)
   const top = Math.max(0, Math.min(offset, lines.length - height))
   const accent = process.env.NO_COLOR !== undefined ? undefined : '#07C983'
+  const tr = (en: string, fa: string) => (v.fa ? fa : en)
+  const visual = (s: string) => (v.compat && /[\u0600-\u06ff]/.test(s) ? persian(s) : s)
+  const align = (s: string, n = w - 1) => (v.fa ? ' '.repeat(Math.max(0, n - width(s))) + s : s)
   const title = 'G-CAT  /  Coding Helper   v' + version
   useInput((s, k) => {
     if (v.busy) return
@@ -128,6 +153,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
       move(0)
       return
     }
+    if (dashboard && v.fa && s.toLowerCase() === 'e') return done('english')
     if (s === '?') {
       show(true)
       return
@@ -142,16 +168,26 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
     if (v.multi && s === ' ') toggle((a) => (a.includes(id) ? a.filter((t) => t !== id) : [...a, id]))
     if (k.return) done(v.multi ? checks.join(',') : id)
   })
-  const hint = v.busy
-    ? 'Ctrl+C Exit'
-    : v.input
-      ? 'Enter Confirm   Esc Back   Ctrl+U Clear'
-      : filtering
-        ? 'Enter Search   Esc Clear'
-        : (v.fa ? '↑↓   Enter   Esc   ' : '↑↓ Move  Enter Select  Esc Back') +
-          (v.multi ? '  Space Toggle' : '') +
-          (v.search ? '  / Search' : '') +
-          '  ?'
+  const hint = v.fa
+    ? v.busy
+      ? 'Ctrl+C'
+      : 'Enter  Esc  ' +
+        (v.input
+          ? 'Ctrl+U'
+          : (v.multi ? 'Space  ' : '') +
+            (v.search ? '/  ' : '') +
+            '?' +
+            (dashboard ? '   E English' : ''))
+    : v.busy
+      ? 'Ctrl+C Exit'
+      : v.input
+        ? 'Enter Confirm   Esc Back   Ctrl+U Clear'
+        : filtering
+          ? 'Enter Search   Esc Clear'
+          : (v.fa ? '↑↓   Enter   Esc   ' : '↑↓ Move  Enter Select  Esc Back') +
+            (v.multi ? '  Space Toggle' : '') +
+            (v.search ? '  / Search' : '') +
+            '  ?'
   return (
     <Box flexDirection="column" width={w}>
       {tall ? (
@@ -168,7 +204,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
             </Text>
           ))}
           <Text bold>{title}</Text>
-          <Text dimColor>One key. Every coding tool.</Text>
+          <Text dimColor>{visual(tr('One key. Every coding tool.', 'یک کلید برای همهٔ ابزارها'))}</Text>
         </Box>
       ) : framed ? (
         <Box borderStyle="round" justifyContent="center" borderColor={accent}>
@@ -183,14 +219,18 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
       )}
       <Box marginTop={1}>
         <Text bold color={v.error ? 'redBright' : accent}>
-          {clip('◆  ' + clean(v.title), w)}
+          {align(v.fa ? visual(clip(clean(v.title), w - 4)) + '  ◆' : clip('◆  ' + clean(v.title), w))}
         </Text>
       </Box>
       <Text dimColor>{'─'.repeat(w - 1)}</Text>
       {help ? (
         <Text>
-          ↑ ↓ Navigate Space Toggle / Filter PgUp PgDn Scroll details Esc Back Ctrl+C Exit • Press any
-          key to return
+          {visual(
+            tr(
+              '↑ ↓ Navigate Space Toggle / Filter PgUp PgDn Scroll details Esc Back Ctrl+C Exit • Press any key to return',
+              'انتخاب با جهت‌ها، تأیید با Enter، بازگشت با Esc، جست‌وجو با /، انتخاب چند مورد با Space و پیمایش با PgUp و PgDn',
+            ),
+          )}
         </Text>
       ) : (
         <>
@@ -206,7 +246,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
               }
             >
               {' '}
-              {l || ' '}
+              {align(visual(l || ' '), w - 2)}
             </Text>
           ))}
           {lines.length > height && (
@@ -219,7 +259,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
             {v.busy ? (
               <Text color={accent}>
                 {' '}
-                {'◴◷◶◵'[tick % 4]} {v.fa ? '…' : 'Working…'}
+                {'◴◷◶◵'[tick % 4]} {visual(tr('Working…', 'در حال انجام…'))}
               </Text>
             ) : v.input ? (
               <Text color={accent}>
@@ -227,7 +267,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
                 ❯{' '}
                 {v.input === 'secret'
                   ? '●'.repeat(Math.min(32, w - 6, text.length))
-                  : splitCells(text, w - 6).at(-1)}
+                  : visual(splitCells(text, w - 6).at(-1) ?? '')}
                 ▏
               </Text>
             ) : (
@@ -235,7 +275,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
                 {(filtering || query) && (
                   <Text color={accent}>
                     {' '}
-                    / {clip(query, w - 7)}
+                    / {visual(clip(query, w - 7))}
                     {filtering ? '▏' : ''}
                   </Text>
                 )}
@@ -246,17 +286,29 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
                   const suffix = detail && width(prefix + label + detail) < w - 3 ? '  ' + detail : ''
                   return (
                     <Text key={id} color={focused ? accent : undefined} bold={focused}>
-                      {prefix}
-                      {clip(clean(label), w - width(prefix) - 1)}
-                      <Text dimColor>{clean(suffix)}</Text>
+                      {v.fa ? (
+                        align(
+                          visual(clean(suffix)) +
+                            ' ' +
+                            visual(clip(clean(label), w - width(prefix) - 2)) +
+                            prefix.replace('❯', '❮'),
+                        )
+                      ) : (
+                        <>
+                          {prefix}
+                          {clip(clean(label), w - width(prefix) - 1)}
+                          <Text dimColor>{clean(suffix)}</Text>
+                        </>
+                      )}
                     </Text>
                   )
                 })}
-                {!choices.length && <Text> No matches · Esc</Text>}
+                {!choices.length && <Text> {visual(tr('No matches', 'موردی پیدا نشد'))} · Esc</Text>}
                 {choices.length > count && (
                   <Text dimColor>
                     {' '}
-                    {index + 1} / {choices.length} {clip(clean(choices[index][1]), Math.max(1, w - 16))}
+                    {index + 1} / {choices.length}{' '}
+                    {visual(clip(clean(choices[index][1]), Math.max(1, w - 16)))}
                   </Text>
                 )}
               </>

@@ -1,0 +1,225 @@
+import {
+  activeCache,
+  base,
+  denial,
+  key,
+  modelFor,
+  scope,
+  validModel,
+  type Config,
+  type Id,
+} from './config.js'
+import { hash } from './storage.js'
+
+export const protocol = (id: Id) =>
+  id === 'codex' ? 'responses' : id === 'claude' ? 'messages' : 'chat/completions'
+type Review = {
+  base: string
+  model: string
+  tool: Id
+  protocol: ReturnType<typeof protocol>
+  compatible: boolean
+  evidence: string
+  date: string
+}
+// Add records only after review of a real client trace. An ID, provider mapping
+// or passing catalogue request is insufficient evidence.
+export const reviewed: readonly Review[] = []
+export const proofId = (c: Config, tool: Id, model: string) =>
+  hash(['stream-tool-v1', scope(c), tool, protocol(tool), model])
+export function compatibility(c: Config, tool: Id, model: string) {
+  if (!activeCache(c)?.models.includes(model)) return 'unavailable'
+  const record = reviewed.find(
+    (r) => r.base === base(c) && r.model === model && r.tool === tool && r.protocol === protocol(tool),
+  )
+  if (record) return record.compatible ? 'verified' : 'incompatible'
+  return c.proofs?.[proofId(c, tool, model)] ? 'verified' : 'unverified'
+}
+export function eligible(c: Config, tool: Id) {
+  return (activeCache(c)?.models ?? []).filter((m) => compatibility(c, tool, m) === 'verified')
+}
+export function missing(c: Config, tool: Id) {
+  const required = [modelFor(c, tool)]
+  if (c.smallModel && ['opencode', 'crush', 'claude'].includes(tool)) required.push(c.smallModel)
+  return [...new Set(required)].filter((m) => compatibility(c, tool, m) !== 'verified')
+}
+export function requireVerified(c: Config, tool: Id) {
+  const model = missing(c, tool)[0]
+  if (model)
+    throw Error(
+      'No verification for ' +
+        tool +
+        ' / ' +
+        model +
+        '. Use models verify --tool ' +
+        tool +
+        ' --model ' +
+        model +
+        ' --allow-billable (may consume credit), or skip this tool.',
+    )
+  return eligible(c, tool)
+}
+
+const name = 'gcat_verify'
+const parameters = {
+  type: 'object',
+  properties: { ok: { type: 'boolean' } },
+  required: ['ok'],
+  additionalProperties: false,
+}
+const prompt = 'Call gcat_verify once with ok set to true.'
+const fn = { name, description: 'Check tool call support', parameters }
+function body(tool: Id, model: string) {
+  const common = { model: validModel(model), stream: true }
+  const messages = [{ role: 'user', content: prompt }]
+  if (tool === 'codex')
+    return {
+      ...common,
+      input: prompt,
+      store: false,
+      max_output_tokens: 128,
+      tools: [{ type: 'function', ...fn }],
+      tool_choice: { type: 'function', name },
+    }
+  if (tool === 'claude')
+    return {
+      ...common,
+      messages,
+      max_tokens: 128,
+      tools: [{ name, description: fn.description, input_schema: parameters }],
+      tool_choice: { type: 'tool', name },
+    }
+  return {
+    ...common,
+    messages,
+    max_tokens: 128,
+    tools: [{ type: 'function', function: fn }],
+    tool_choice: { type: 'function', function: { name } },
+  }
+}
+function valid(args: unknown) {
+  const obj = typeof args === 'string' ? JSON.parse(args) : args
+  return !!obj && obj.ok === true && Object.keys(obj).length === 1
+}
+
+// Consume bounded SSE frames. Never execute calls or expose the response body.
+async function toolStream(response: Response, tool: Id) {
+  if (!response.body || !/^text\/event-stream\b/i.test(response.headers.get('content-type') || ''))
+    return false
+  const reader = response.body.getReader(),
+    decoder = new TextDecoder()
+  let pending = '',
+    size = 0,
+    method = '',
+    args = '',
+    callId = '',
+    finished = false,
+    block = false,
+    index = -1
+  try {
+    while (true) {
+      const part = await reader.read()
+      if (part.done) return false
+      size += part.value.length
+      if (size > 1024 * 1024) return false
+      pending += decoder.decode(part.value, { stream: true })
+      const frames = pending.split(/\r?\n\r?\n/)
+      pending = frames.pop()!
+      for (const frame of frames) {
+        const data = frame
+          .split(/\r?\n/)
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trimStart())
+          .join('\n')
+        if (!data) continue
+        if (data === '[DONE]')
+          return (
+            tool !== 'codex' &&
+            tool !== 'claude' &&
+            finished &&
+            !!callId &&
+            method === name &&
+            valid(args)
+          )
+        const event = JSON.parse(data)
+        if (
+          event.error ||
+          event.response?.error ||
+          ['error', 'response.failed', 'response.incomplete'].includes(event.type)
+        )
+          return false
+        if (tool === 'codex') {
+          if (event.type === 'response.completed') {
+            const r = event.response
+            return !!(
+              r?.id &&
+              r.status === 'completed' &&
+              Array.isArray(r.output) &&
+              r.output.some(
+                (p: any) =>
+                  p.type === 'function_call' && p.call_id && p.name === name && valid(p.arguments),
+              )
+            )
+          }
+        } else if (tool === 'claude') {
+          if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
+            method = event.content_block.name
+            callId = event.content_block.id
+            index = event.index
+          }
+          if (event.index === index && event.delta?.type === 'input_json_delta')
+            args += event.delta.partial_json
+          if (event.index === index && event.type === 'content_block_stop') block = true
+          if (event.type === 'message_delta') finished = event.delta?.stop_reason === 'tool_use'
+          if (event.type === 'message_stop')
+            return block && finished && !!callId && method === name && valid(args)
+        } else {
+          const choice = event.choices?.[0]
+          const call = choice?.delta?.tool_calls?.[0]
+          if (call) {
+            if (call.index !== 0) return false
+            callId = call.id || callId
+            method += call.function?.name || ''
+            args += call.function?.arguments || ''
+          }
+          if (choice?.finish_reason) finished = choice.finish_reason === 'tool_calls'
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}
+
+export async function verify(c: Config, tool: Id, model: string, consent: boolean, fetcher = fetch) {
+  if (!consent)
+    throw Error('Verification may consume credit. Add --allow-billable to confirm one request.')
+  if (!key(c) || !activeCache(c)?.models.includes(validModel(model)))
+    throw Error('Select a listed model ID')
+  if (compatibility(c, tool, model) === 'incompatible')
+    throw Error('Model is incompatible with this tool')
+  let response: Response
+  try {
+    response = await fetcher(base(c) + '/v1/' + protocol(tool), {
+      method: 'POST',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(60000),
+      headers: {
+        Authorization: 'Bearer ' + key(c),
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(tool === 'claude' ? { 'anthropic-version': '2023-06-01' } : {}),
+      },
+      body: JSON.stringify(body(tool, model)),
+    })
+  } catch {
+    throw Error('Verification connection failed')
+  }
+  if (!response.ok) {
+    const data: any = await response.json().catch(() => null)
+    throw Error('HTTP ' + response.status + ' · ' + denial(response.status, data?.error ?? data))
+  }
+  if (!(await toolStream(response, tool).catch(() => false)))
+    throw Error('Incomplete or invalid streamed tool call')
+  ;(c.proofs ??= {})[proofId(c, tool, model)] = new Date().toISOString()
+}

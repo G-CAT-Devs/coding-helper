@@ -1,3 +1,4 @@
+import { catalogPath, profilePath, profile, fileMatches, rowsMatch, updateRows } from './managed.js'
 import spawn from 'cross-spawn'
 import { join, resolve, delimiter, dirname, isAbsolute, sep } from 'node:path'
 import { homedir } from 'node:os'
@@ -77,6 +78,8 @@ export const openCodeKeyPath = () => join(home(), 'opencode.key')
 export const allowed = () => [
   configPath(),
   openCodeKeyPath(),
+  profilePath(),
+  catalogPath(),
   ...ids.flatMap((id) => [paths(id), paths(id, true)]),
 ]
 function openCodeReference() {
@@ -135,7 +138,11 @@ export function launch(c: Config, id: Id) {
   // A shared OpenCode server may have started before the launcher supplied the key.
   const [major, minor] = id === 'opencode' ? detect(id).split('.').map(Number) : []
   const privateServer = major === 2 && minor >= 6
-  run(id, privateServer ? ['--standalone'] : [], { ...safeEnv(), [credentials[id]]: key(c) })
+  run(
+    id,
+    id === 'codex' && c.pickers?.codex ? ['--profile', 'gcat'] : privateServer ? ['--standalone'] : [],
+    { ...safeEnv(), [credentials[id]]: key(c) },
+  )
 }
 const versions = new Map<Id, string>()
 export function detect(id: Id, refresh = false) {
@@ -181,7 +188,8 @@ type Field = [Key, unknown]
 function fields(id: Id, c: Config, obj: any): Field[] {
   const m = validModel(modelFor(c, id)),
     small = c.smallModel && validModel(c.smallModel)
-  const names = [...new Set([m, small].filter(Boolean))]
+  const picker = c.pickers?.[id]
+  const names = picker ?? [...new Set([m, small].filter(Boolean))]
   const models = Object.fromEntries(names.map((name) => [name, { name }]))
   const endpoint = base(c),
     url = endpoint + '/v1'
@@ -230,20 +238,30 @@ function fields(id: Id, c: Config, obj: any): Field[] {
     }
     case 'crush':
       return [
-        [
-          ['providers', 'gcat'],
-          {
-            name: 'G-CAT',
-            type: 'completions',
-            base_url: url,
-            api_key: '$GCAT_API_KEY',
-            models: names.map((id) => ({ id, name: id })),
-          },
-        ],
+        ...(picker
+          ? ([
+              [['providers', 'gcat', 'name'], 'G-CAT'],
+              [['providers', 'gcat', 'type'], 'completions'],
+              [['providers', 'gcat', 'base_url'], url],
+              [['providers', 'gcat', 'api_key'], '$GCAT_API_KEY'],
+            ] as Field[])
+          : ([
+              [
+                ['providers', 'gcat'],
+                {
+                  name: 'G-CAT',
+                  type: 'completions',
+                  base_url: url,
+                  api_key: '$GCAT_API_KEY',
+                  models: names.map((id) => ({ id, name: id })),
+                },
+              ],
+            ] as Field[])),
         [['models', 'large'], { provider: 'gcat', model: m }],
         [['models', 'small'], small ? { provider: 'gcat', model: small } : undefined],
       ]
     case 'droid': {
+      if (picker) return []
       const arr = obj.customModels ?? []
       if (!Array.isArray(arr)) throw Error('Invalid Factory customModels')
       const pos = arr.findIndex((x: any) => x.displayName === 'G-CAT (managed)')
@@ -343,6 +361,27 @@ function update(
   if (raw !== start) tx.put(file, raw, start)
 }
 export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
+  const picker = c.pickers?.[id]
+  const list = picker && ['crush', 'claude', 'droid'].includes(id)
+  if (!remove && picker && (id === 'codex' || id === 'claude')) {
+    const version = detect(id)
+    if (/^\d+\./.test(version)) {
+      const [major, minor, patch] = version.split('.').map(Number)
+      if (id === 'codex' && major === 0 && minor < 134)
+        throw Error('Update Codex to 0.134.0 or later for profile files.')
+      if (id === 'claude' && (major < 2 || (major === 2 && (minor < 1 || (minor === 1 && patch < 242)))))
+        throw Error('Update Claude Code to 2.1.242 or later for modelPicker.')
+    }
+  }
+  if (id === 'codex' && picker) {
+    profile(tx, c, remove)
+    if (remove) {
+      delete c.pickers!.codex
+      c.replies = c.replies?.filter((t) => t !== id)
+      c.tools = c.tools.filter((t) => t !== id)
+    } else if (!c.tools.includes(id)) c.tools.push(id)
+    return
+  }
   const file = paths(id)
   const original = tx.get(file)
   // Older helper releases appended a marker block after arbitrary tables.
@@ -361,7 +400,8 @@ export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
       (id === 'codex' &&
         (provider?.experimental_bearer_token || provider?.http_headers || provider?.env_http_headers)) ||
       (id === 'opencode' &&
-        (obj.providers?.gcat?.headers ||
+        ((picker && obj.providers?.gcat?.discovery) ||
+          obj.providers?.gcat?.headers ||
           obj.providers?.gcat?.settings?.headers ||
           obj.provider?.gcat?.options?.headers ||
           (obj.providers?.gcat?.settings?.apiKey !== undefined &&
@@ -370,7 +410,7 @@ export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
     )
       throw Error('Review conflicting credentials or headers in ' + file + ' before changing providers.')
   }
-  if (id === 'droid') {
+  if (id === 'droid' && !picker) {
     // Reordering a custom model array must never remove a different entry.
     const old = Object.entries(c.managed).find(([tag]) => tag.startsWith('droid/tool/'))
     if (old) {
@@ -386,7 +426,8 @@ export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
       }
     }
   }
-  const legacy = c.tools.includes(id) && !Object.keys(c.managed).some((k) => k.startsWith(id + '/tool/'))
+  const legacy =
+    !picker && c.tools.includes(id) && !Object.keys(c.managed).some((k) => k.startsWith(id + '/tool/'))
   if (legacy && id === 'opencode' && obj.provider?.gcat && modern(obj)) {
     tx.conflicts.push('Migrate legacy OpenCode provider')
     tx.put(file, edit(file, tx.get(file), ['provider', 'gcat'], undefined))
@@ -414,8 +455,11 @@ export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
       if (at(obj, path) !== undefined) tx.put(file, edit(file, tx.get(file), path, undefined))
   }
   if (id === 'opencode') syncOpenCodeKey(tx, c, remove)
+  if (list && remove) updateRows(tx, c, id, file, true)
   update(tx, c, id, file, 'tool', remove ? [] : fields(id, c, obj), remove)
+  if (list && !remove) updateRows(tx, c, id, file, false)
   if (remove) {
+    if (c.pickers) delete c.pickers[id]
     c.tools = c.tools.filter((t) => t !== id)
     c.embedded = c.embedded.filter((t) => t !== id)
   } else if (!c.tools.includes(id)) c.tools.push(id)
@@ -423,10 +467,16 @@ export function configure(tx: Transaction, c: Config, id: Id, remove = false) {
 export function status(c: Config, id: Id) {
   try {
     if (!c.tools.includes(id)) return 'Not configured'
+    if (id === 'codex' && c.pickers?.codex)
+      return fileMatches(c, 'codex profile', profilePath()) &&
+        fileMatches(c, 'codex catalogue', catalogPath())
+        ? 'Configured'
+        : 'Changed externally'
     const file = paths(id),
       obj = documentValue(file, read(file))
     const tracked = Object.entries(c.managed).filter(([k]) => k.startsWith(id + '/tool/'))
-    if (!tracked.length) return 'Legacy · review'
+    if (c.rows?.[id] && !rowsMatch(c, id, obj)) return 'Changed externally'
+    if (!tracked.length && !c.rows?.[id]) return 'Legacy · review'
     if (tracked.some(([, o]) => o.file !== file || hash(at(obj, o.path)) !== o.expected))
       return 'Changed externally'
     if (id === 'opencode' && c.embedded.includes(id)) {

@@ -1,3 +1,5 @@
+import { reviewed, protocol } from '../dist/compatibility.js'
+import { profilePath, catalogPath } from '../dist/managed.js'
 import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,6 +14,19 @@ import { start } from '../dist/ui.js'
 
 const root = mkdtempSync(join(tmpdir(), 'gateway migration '))
 const ir2 = 'https://ir2.api.gcat.ir'
+// Reviewed records for this mock transport only.
+const records = ids.flatMap((tool) =>
+  ['compatible', 'new-main'].map((model) => ({
+    tool,
+    protocol: protocol(tool),
+    model,
+    compatible: true,
+    base: ir2,
+    evidence: 'mock',
+    date: 'test',
+  })),
+)
+reviewed.push(...records)
 const oldKey = 'old-test-credential'
 const newKey = 'new-test-credential'
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -30,11 +45,18 @@ beforeEach(() => {
     delete process.env[name]
   Object.assign(process.env, { HOME: h, USERPROFILE: h, PATH: h, GCAT_HELPER_HOME: join(h, 'helper') })
 })
-const snapshot = () => [configPath(), openCodeKeyPath(), ...ids.map((id) => paths(id))].map(read)
-const doc = (id) => documentValue(paths(id), read(paths(id)))
+const snapshot = () =>
+  [configPath(), openCodeKeyPath(), profilePath(), catalogPath(), ...ids.map((id) => paths(id))].map(
+    read,
+  )
+const doc = (id) => {
+  const file = id === 'codex' ? profilePath() : paths(id)
+  return documentValue(file, read(file))
+}
 function seed(tools = []) {
   const { cfg: c } = load()
   Object.assign(c, {
+    lang: 'en',
     plan: 'api',
     model: 'old-main',
     smallModel: 'old-small',
@@ -209,6 +231,8 @@ test('IR2 keeps each client protocol and normalizes the version prefix exactly o
 function cli(args, input = '') {
   const script = `
     import { main } from './dist/cli.js'
+    import {reviewed} from './dist/compatibility.js'
+    reviewed.push(...${JSON.stringify(records)})
     globalThis.fetch = async (url, init) => {
       if (url !== 'https://ir2.api.gcat.ir/v1/models' || init.method || init.redirect !== 'manual')
         throw Error('Unexpected request')

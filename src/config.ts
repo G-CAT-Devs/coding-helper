@@ -21,6 +21,13 @@ export type Server =
   | { type: 'remote'; url: string; headers?: Record<string, string> }
   | { type: 'local'; command: string; args: string[]; env?: Record<string, string> }
 export type Owner = { file: string; path: Key; old?: unknown; expected: string }
+export type Cache = {
+  base: string
+  models: string[]
+  date: string
+  context?: Record<string, number>
+  scope?: string
+}
 export type Config = {
   schema: number
   lang: 'en' | 'fa'
@@ -40,7 +47,14 @@ export type Config = {
   managed: Record<string, Owner>
   embedded: Id[]
   openCodeKeyHash?: string
-  cache?: { base: string; models: string[]; date: string; context?: Record<string, number> }
+  cache?: Cache
+  catalogues?: Record<string, Cache>
+  proofs?: Record<string, string>
+  pickers?: Partial<Record<Id, string[]>>
+  rows?: Partial<Record<Id, Record<string, string>>>
+  files?: Record<string, { path: string; expected: string; original?: string | null }>
+  rtl?: { path: string; expected: string }
+  replies?: Id[]
 }
 export const envKey = () => process.env.GCAT_API_KEY || process.env.GCAT_KEY || ''
 export const key = (c: Config) => envKey() || c.apiKey
@@ -60,8 +74,8 @@ export function load() {
   const raw = read(configPath())
   const old = json(raw, configPath())
   const cfg: Config = {
-    lang: 'en',
-    render: 'native',
+    lang: raw ? 'en' : 'fa',
+    render: raw ? 'native' : 'compat',
     plan: 'current',
     apiKey: '',
     baseUrlOverride: '',
@@ -81,6 +95,20 @@ export function load() {
   }
   if (
     old.schema > 1 ||
+    !['en', 'fa'].includes(cfg.lang) ||
+    !['native', 'compat'].includes(cfg.render) ||
+    [cfg.catalogues, cfg.proofs, cfg.pickers, cfg.rows, cfg.files].some(
+      (v) => v !== undefined && (!v || typeof v !== 'object' || Array.isArray(v)),
+    ) ||
+    (cfg.replies !== undefined &&
+      (!Array.isArray(cfg.replies) || cfg.replies.some((id) => !ids.includes(id)))) ||
+    Object.entries(cfg.pickers ?? {}).some(
+      ([id, models]) =>
+        !ids.includes(id as Id) ||
+        !Array.isArray(models) ||
+        !models.length ||
+        models.some((m) => validModel(m) !== m),
+    ) ||
     !gatewayIds.includes(cfg.plan) ||
     ![cfg.tools, cfg.disabled, cfg.favorites, cfg.recent, cfg.embedded].every(Array.isArray) ||
     ![cfg.mcpServers, cfg.managed, cfg.overrides, cfg.serverOverrides].every(
@@ -207,12 +235,19 @@ export function choose(c: Config, m: string, id?: Id) {
   c.recent = [m, ...c.recent.filter((x) => x !== m)].slice(0, 8)
 }
 export const modelFor = (c: Config, id: Id) => c.overrides[id] || c.model || defaults[0]
+export const scope = (c: Config) => hash(['gcat catalogue', base(c), key(c)])
+export function activeCache(c: Config) {
+  if (!key(c)) return
+  const id = scope(c)
+  const cache = c.cache?.scope === id ? c.cache : c.catalogues?.[id]
+  if (cache?.scope === id && cache.base === base(c)) return cache
+}
 export function catalogue(c: Config) {
-  return c.cache?.base === base(c) ? c.cache.models : defaults
+  return activeCache(c)?.models ?? defaults
 }
 export type ModelSlot = 'primary' | 'small' | Id
 export function unavailableModels(c: Config, tools: readonly Id[], includeDefaults = false) {
-  const models = c.cache?.base === base(c) ? c.cache.models : []
+  const models = activeCache(c)?.models ?? []
   const selected: [ModelSlot, string][] = []
   if ((includeDefaults && c.model) || tools.some((id) => !c.overrides[id]))
     selected.push(['primary', c.model || defaults[0]])
@@ -248,7 +283,7 @@ export function requireModels(c: Config, tools: readonly Id[], includeDefaults =
 }
 export type Result = { ok: boolean; status: number; message: string }
 
-function denial(status: number, error: any) {
+export function denial(status: number, error: any) {
   // Do not display server text. Gateways can echo request headers and payloads.
   const code = [error?.code, error?.type].join(' ').toLowerCase()
   if (/quota|insufficient_(balance|credits)|credit_balance|billing_hard_limit/.test(code))
@@ -339,13 +374,20 @@ function discover(c: Config, host: string, data: any) {
   }
   const models = rankModels(found)
   if (!models.length) return 'No usable models returned'
-  if (
-    c.cache?.base !== host ||
-    hash(c.cache.models) !== hash(models) ||
-    hash(c.cache.context ?? {}) !== hash(context)
-  )
-    c.cache = { base: host, models, date: new Date().toISOString(), context }
+  const id = scope(c)
+  const old = activeCache(c)
+  const date =
+    old && hash([old.models, old.context]) === hash([models, context])
+      ? old.date
+      : new Date().toISOString()
+  c.cache = { base: host, models, date, context, scope: id }
   return ''
+}
+// Saving is explicit. Read-only discovery and cancelled previews never touch disk.
+export function rememberCatalogue(c: Config, refresh = false) {
+  if (!c.cache || c.cache.scope !== scope(c)) return
+  if (refresh) c.cache.date = new Date().toISOString()
+  ;(c.catalogues ??= {})[scope(c)] = c.cache
 }
 
 export async function check(c: Config, id?: Id, fetcher = fetch): Promise<Result> {
@@ -410,9 +452,11 @@ export async function check(c: Config, id?: Id, fetcher = fetch): Promise<Result
     return failure(
       e instanceof SyntaxError
         ? 'Invalid JSON response'
-        : e instanceof Error && e.name === 'TimeoutError'
-          ? 'Connection timed out'
-          : 'Network or response error',
+        : e instanceof Error && ['ENOTFOUND', 'EAI_AGAIN'].includes((e.cause as any)?.code)
+          ? 'DNS lookup failed'
+          : e instanceof Error && e.name === 'TimeoutError'
+            ? 'Connection timed out'
+            : 'Network or response error',
     )
   }
 }

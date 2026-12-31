@@ -1,3 +1,4 @@
+import { frames } from '../scripts/stream-fixtures.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -15,6 +16,11 @@ test('CLI validates credentials and probes the selected protocol against a local
     if (req.headers.authorization !== 'Bearer temporary-only') {
       res.writeHead(401)
       res.end('{}')
+      return
+    }
+    if (req.url.endsWith('/v1/chat/completions')) {
+      res.setHeader('content-type', 'text/event-stream')
+      res.end(frames('opencode'))
       return
     }
     if (req.url === '/v1/responses') {
@@ -103,7 +109,19 @@ test('CLI validates credentials and probes the selected protocol against a local
   assert.equal(existsSync(file), false)
   env.GCAT_API_KEY = ''
   assert.equal((await cli('auth', '--key-stdin')).code, 0)
+  assert.match((await configure()).data.error, /No verification/)
+  const args = ['models', 'verify', '--tool', 'opencode', '--model', 'gcat-test']
+  const count = urls.length
+  assert.equal((await cli(...args)).code, 1)
+  assert.equal((await cli(...args, '--dry-run', '--allow-billable')).code, 0)
+  assert.equal(urls.length, count)
+  assert.equal((await cli(...args, '--allow-billable')).data.verified, true)
   assert.equal((await configure()).code, 0)
+  assert.equal(
+    (await cli('models', '--offline', '--tool', 'opencode')).data.models[0].compatibility,
+    'verified',
+  )
+  assert.equal((await cli('models', 'sync')).code, 0)
   assert.equal((await configure('--save-in-opencode', '--dry-run')).code, 0)
   assert.equal(existsSync(file), false)
   assert.equal((await configure('--save-in-opencode')).code, 0)
@@ -114,4 +132,17 @@ test('CLI validates credentials and probes the selected protocol against a local
   assert.equal((await configure('--save-in-opencode')).code, 0)
   assert.equal((await cli('auth', 'revoke')).code, 0)
   assert.equal(existsSync(file), false)
+  const destination = url + '/other'
+  const prepare = [...args, '--base-url', destination, '--allow-billable']
+  const prior = urls.length
+  assert.equal((await cli(...prepare)).code, 1)
+  assert.equal(urls.length, prior)
+  assert.equal((await cli(...prepare, '--key-stdin')).data.verified, true)
+  assert.equal((await cli('status')).data.endpoint, url + '/v1')
+  assert.ok(!readFileSync(join(h, 'config.json'), 'utf8').includes('temporary-only'))
+  assert.equal(
+    (await cli('models', '--offline', '--base-url', destination, '--key-stdin', '--tool', 'opencode'))
+      .data.models[0].compatibility,
+    'verified',
+  )
 })
