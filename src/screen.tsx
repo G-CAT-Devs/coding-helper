@@ -39,6 +39,7 @@ export type View = {
   busy?: boolean
   error?: boolean
   fa?: boolean
+  ascii?: boolean
   compat?: boolean
 }
 export function splitCells(s: string, w: number) {
@@ -153,6 +154,14 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
       move(0)
       return
     }
+    if (!k.ctrl && !k.meta && (dashboard || v.ascii)) {
+      const key = s.toLowerCase()
+      if (key === 'f' && (dashboard || v.options?.some((x) => x[0] === 'fix'))) return done('fix')
+      if (key === 't' && (dashboard || v.options?.some((x) => x[0] === 'test'))) return done('test')
+      if (key === 'e' && v.options?.some((x) => x[0] === 'en')) return done('en')
+      if (v.ascii && ['1', '2', '3'].includes(key) && v.options?.some((x) => x[0] === 'compat'))
+        return done(key === '1' ? 'compat' : key === '2' ? 'native' : 'en')
+    }
     if (dashboard && v.fa && s.toLowerCase() === 'e') return done('english')
     if (!k.ctrl && !k.meta && /^(p|ح)$/i.test(s) && v.options?.some(([id]) => id === 'persian-enable'))
       return done('persian-enable')
@@ -179,7 +188,7 @@ export function Screen({ view: v, done }: { view: View; done: (answer: string | 
           : (v.multi ? 'Space  ' : '') +
             (v.search ? '/  ' : '') +
             '?' +
-            (dashboard ? '   E English' : ''))
+            (dashboard ? '   F Fix T Test E English' : ''))
     : v.busy
       ? 'Ctrl+C Exit'
       : v.input

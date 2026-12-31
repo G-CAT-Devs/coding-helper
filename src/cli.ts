@@ -1,3 +1,4 @@
+import { diagnosis, repair, report, undo } from './terminal.js'
 import { compatibility, missing, verify } from './compatibility.js'
 import { replies, rtl, persianMode, persianStatus } from './preferences.js'
 import { Command, Option } from 'commander'
@@ -42,6 +43,9 @@ const program = new Command()
   .version(version, '-v, --version')
   .argument('[command]')
   .argument('[args...]')
+  .option('--fix', 'Apply Persian compatibility repairs')
+  .option('--undo <id>', 'Undo a Persian repair')
+  .addOption(new Option('--symptom <name>').choices(['loss', 'boxes', 'garbled', 'order']))
   .option('--dry-run', 'Preview without changes')
   .option('--yes', 'Use defaults without prompts')
   .option('--force', 'Approve previously reviewed configuration conflicts')
@@ -84,6 +88,7 @@ const program = new Command()
       '',
       'Run without a command to open the dashboard.',
       '  init | enter [tool] | status | doctor [--probe --allow-billable --tool <id>]',
+      '  doctor persian [--tool opencode] [--symptom loss|boxes|garbled|order] [--fix | --undo <id>] [--dry-run]',
       '  lang show | lang set en|fa | lang calibrate',
       '  language replies fa|off --tool <id>',
       '  rtl enable opencode [--local <path>] | rtl disable opencode',
@@ -130,6 +135,21 @@ export async function main(argv = process.argv.slice(2)) {
   }
   try {
     let [cmd, ...args] = program.args
+    const localDoctor = cmd === 'doctor' && args[0] === 'persian'
+    if ((f.fix || f.undo || f.symptom) && !localDoctor)
+      throw Error('Use doctor persian for terminal repairs')
+    if (cmd === 'doctor' && args.length && !localDoctor) throw Error('Use doctor or doctor persian')
+    if (
+      localDoctor &&
+      (args.length !== 1 ||
+        f.probe ||
+        f.allowBillable ||
+        f.force ||
+        f.keyStdin ||
+        (f.fix && f.undo) ||
+        (f.tool && f.tool !== 'opencode'))
+    )
+      throw Error('Use doctor persian [--fix | --undo <id>] [--tool opencode] without gateway options')
     if (cmd === 'help') return program.outputHelp()
     if (cmd === 'backup') {
       const [action, id] = args
@@ -163,6 +183,17 @@ export async function main(argv = process.argv.slice(2)) {
     const screen = async (page: string) => {
       if (!interactive) throw Error('Interactive mode requires a terminal')
       await (await import('./ui.js')).start(page, f)
+    }
+    if (localDoctor) {
+      if ((f.undo || f.fix) && !f.dryRun && !f.yes) {
+        if (!interactive) throw Error('Review --dry-run then use --yes')
+        return await screen('terminal-doctor')
+      }
+      if (f.undo) return out(undo(f.undo, f.dryRun))
+      const d = diagnosis({ opencode: f.tool === 'opencode', issue: f.symptom })
+      const result = f.fix && !f.dryRun ? repair(d) : report(d)
+      if (result.checks.some((c) => c.status === 'failed')) process.exitCode = 1
+      return out(result)
     }
     const validate = async (tools: readonly Id[] = [], includeDefaults = false) => {
       const r = await check(c)

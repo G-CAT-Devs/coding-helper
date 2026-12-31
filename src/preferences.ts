@@ -260,7 +260,12 @@ export function persianMode(cfg: Config, raw: string | null, on: boolean) {
     if (error) throw Error(error)
     checkGuide(c, doc)
     const files = bundle()
-    assets.forEach((name, i) => managedFile(tx, c, 'Persian ' + name, join(dir, name), files[i]))
+    assets.forEach((name, i) => {
+      const path = join(dir, name),
+        key = 'Persian ' + name
+      if (active && c.files?.[key]?.path === path && tx.get(path) === null) delete c.files[key]
+      managedFile(tx, c, key, path, files[i])
+    })
   }
   const addedReplies = c.rtl?.addedReplies || !c.replies?.includes('opencode')
   alterList(tx, path, 'plugins', (items) => {
@@ -302,7 +307,8 @@ export function persianStatus(c: Config, diagnose = false) {
     const files = bundle()
     assets.forEach((name, i) => {
       const file = join(directory(), name)
-      if (!fileMatches(c, 'Persian ' + name, file)) problems.push('Missing or changed ' + basename(file))
+      if (!fileMatches(c, 'Persian ' + name, file))
+        problems.push((read(file) === null ? 'Missing ' : 'Changed ') + basename(file))
       else if (read(file) !== files[i]) problems.push('Update available. Enable again.')
     })
     try {

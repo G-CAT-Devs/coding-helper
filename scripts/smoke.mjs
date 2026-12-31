@@ -44,12 +44,14 @@ try {
   for (const { path } of packed.files) {
     assert.match(
       path,
-      /^(?:bin\/gcat-helper\.mjs|dist\/[\w-]+\.js|marketplace\/.+\.(?:md|json)|package\.json|README(?:\.fa)?\.md|LICENSE|CHANGELOG\.md)$/,
+      /^(?:assets\/(?:LICENSE|windows\.ps1|DejaVuSansMono\.ttf)|bin\/gcat-helper\.mjs|dist\/[\w-]+\.js|marketplace\/.+\.(?:md|json)|package\.json|README(?:\.fa)?\.md|LICENSE|CHANGELOG\.md)$/,
     )
     assert.doesNotMatch(readFileSync(path, 'utf8'), /sk-[a-zA-Z0-9_-]{18,}/)
   }
   console.log(version, packed.files.length, 'files', packed.integrity)
   const fixtures = {
+    '1.2.0-rc.1':
+      'uQhdMeGPDep5NMRs2nGkRgC7RqaqEvP7lkWQ+F0I72jGgbTIohgwWqDuNcT0LL79kndeWUNX2ykDicZ/lWjf2Q==',
     '1.1.0': 'Tw0wlFHY60jZVNr/+37vWcCkensBPmt8/e6DDYQM/+VJ2drYkHMkM7F+T0ilpnlsMMbdRYPubRhbMKbQ1nNkkQ==',
     '1.0.3': 'UNnSvgDqh/SUBELzk+sFxtC4JewztU28Dfjp60Jc2cWDLR2VrCQfmNdzAgdS93pUWyBwuB5VqjBNgzdQJIgm6w==',
     '1.0.0': 'p30w72I9BNIbfv/zVKf4NTOtBDLsb9aT8wpcadR4pSE8/jCTUkTB+2p1DsNaUadJ3zlVMZ+vGfaaSi4EpAZ+qA==',
@@ -100,7 +102,7 @@ try {
       return output.trim()
     }
     const run = async (...args) => JSON.parse(await cli('gcat-helper', ...args, '--json'))
-    if (!upgrade || upgrade === '1.1.0') {
+    if (!upgrade || ['1.1.0', '1.2.0-rc.1'].includes(upgrade)) {
       const oc = join(home, 'opencode mock')
       const meta = join(oc, 'node_modules', '@opencode', 'cli')
       mkdirSync(meta, { recursive: true })
@@ -145,16 +147,18 @@ try {
       )
       install(previous)
       assert.equal(await cli('gchelper', '--version'), upgrade)
-      if (upgrade === '1.1.0') {
+      if (['1.1.0', '1.2.0-rc.1'].includes(upgrade)) {
         await run('auth', '--base-url', url)
         await run('rtl', 'enable', 'opencode', '--yes')
       } else await setup()
     }
     const oldFiles = snapshot()
     install(candidate)
+    if (!upgrade)
+      assert.ok((await run('doctor', 'persian', '--dry-run')).checks.some((c) => c.id === 'font'))
     assert.match(await cli('gcat-helper', '--help'), /Usage:/)
     assert.equal(await cli('gchelper', '--version'), version)
-    if (!upgrade || upgrade === '1.1.0') {
+    if (!upgrade || ['1.1.0', '1.2.0-rc.1'].includes(upgrade)) {
       const enable = () => run('persian', 'enable', 'opencode', '--yes')
       const first = await enable()
       assert.ok(first.backup)
