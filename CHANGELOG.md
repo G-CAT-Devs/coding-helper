@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (unreleased)
+## 1.2.0 (2027-01-01)
 
 - Start directly in Persian compatibility mode. Reset existing helper language and display preferences once, then respect saved choices. Use E for temporary English or `lang set en` to keep it.
 - Translate interactive diagnostics and repair screens, keep ASCII recovery shortcuts, and support Persian keyboard equivalents. Manual calibration remains available.
